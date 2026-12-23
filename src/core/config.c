@@ -86,6 +86,9 @@ static struct {
     // RenderCore2 replay op 30 (features/render/rc2_stream_guard.c): a program reading a vertex stream the packet lacks gets
     // empty streams instead of a crash at e+0xa03b5f2 (Mirage custom map), logged. Untested on console.
     {"rc2_stream_guard", 1},
+    // VFX emitter shader programs (features/render/emitter_shader_guard.c): a graph or bytecode that is not loaded gives no
+    // program instead of a crash at e+0x768c959 or e+0x768c9ca, logged. Untested on console.
+    {"emitter_shader_guard", 1},
     // Named render-resource lookup probe (features/render/resource_lookup_probe.c): logs the resource Skate3Improved's render
     // crash caller (rs_render_build_effect) cannot find. Diagnostic.
     {"resource_lookup_probe", 1},

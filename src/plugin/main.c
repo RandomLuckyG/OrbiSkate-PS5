@@ -31,6 +31,7 @@
 #include "features/render/chunk_guid_guard.h"
 #include "features/world/pool_usage.h"
 #include "features/mods/io_profile.h"
+#include "features/render/emitter_shader_guard.h"
 #include "features/render/rc2_null_guard.h"
 #include "features/render/rc2_stream_guard.h"
 #include "features/render/resource_lookup_probe.h"
@@ -161,6 +162,7 @@ static int32_t do_plugin_init(void) {
     hook_stretch();             // stretch_hooks: view aspect for the stretched resolution
     hook_rc2_null_guard();      // rc2_null_guard: a NULL bindless descriptor zeroed at the end-of-frame copy
     hook_rc2_stream_guard();    // rc2_stream_guard: vertex streams a program reads past its packet replayed empty
+    hook_emitter_shader_guard(); // emitter_shader_guard: a VFX emitter whose graph or bytecode is not loaded gets no shader program
     hook_resource_lookup_probe(); // observe-only: names the render resource Skate3Improved's crash caller cannot find
     hook_chunk_guid_guard();    // chunk_guid_guard: bound the chunk-GUID lookup so a dropped chunk returns not-found, not crash/hang
     hook_coop_net_probe();      // observe-only: rs_send_networked_event (coop_probe)

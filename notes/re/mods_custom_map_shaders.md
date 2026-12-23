@@ -21,7 +21,7 @@ Both runs use the same merged patch, and both maps' TOCs copy the same `bam_leve
 | `0x7A995A0` | `rs_shader_bytecode_manager_init` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec` | sûr |
 | `0x579D750` | `rs_emitter_shaders_bind` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec` | probable |
 
-None of these is hooked or patched: the fix only changes merged files.
+`rs_shader_program_from_bytecode` is hooked by `emitter_shader_guard` since 2026-12-23 (last section). The others are not hooked or patched.
 
 ### `rs_shader_program_from_bytecode(rdi, name, data, must, ...)`
 
@@ -195,3 +195,21 @@ Confidence: **probable**. The `.5` fix was tested on the console: the crash is g
 
 - `orbiskate.log`: the `PS4 bytecode added` lines, the game index line (it is rebuilt once), and whether the map gets past state 13.
 - If the map still crashes at `e+0x768c9ca`: one PS4 emitter graph and the bytecodes after it, e.g. `effects/_global/emittergraphs/eg_meshemitter_01_spawn` (150 bytes at `522150578`, install chunk `2016875820`, archive 23). Check that its `{guid16, u32}` list names `b3d85665-3831-e5f1-571a-47c03b179594`.
+
+## Unresolved emitter graph in the base city (2026-12-23, plugin 0.2.0)
+
+Lu dans le log: crash at `+396283` ms, base city, no custom map loaded, `rip e+0x768c959`, `rdx 0x111f3050d43b038c`, first
+caller `e+0x539de39` (`rs_emitter_shaders_bind`, the ref at asset `+296`).
+
+- `0x7A8C959` is `mov r15, [r13+30h]`, with `r13` = `rdx` = `(ref & ~3) + 0x20`. So the ref held `0x111f3050d43b036c`.
+- Lu dans `gameindex.bin`: `0x111f3050d43b036f` is the resource id of a PS4 emitter graph (type `0x78791C75`, 134 bytes,
+  sha1 `122c3823f0e1aba577d5eeed4dbe0d68779a69a8`), listed by 25 bundles of the game.
+- Lu dans les fichiers: the 11 CAS references of the BAM superbundle are all still in the merged `bam_levelroot.toc`, once
+  each. The merge did not drop this graph from BAM.
+- Déduit: the ref was never resolved. It still held the resource id, which the function used as a pointer.
+- Why the graph was not loaded is open.
+
+`emitter_shader_guard` returns NULL when the data is not readable, and always sets `must`, so missing bytecode returns NULL
+too. The three calls in `rs_emitter_shaders_bind` test the result (`0x579DE42`, `0x579DEB3`, `0x579DF1B`) and store NULL. The
+function itself leaves the first two slots empty when their ref is below 4. The fourth caller (`sub_8E4C2E0`) does not test
+it and faults as before. Not tested on console.
