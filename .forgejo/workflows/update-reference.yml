@@ -27,11 +27,13 @@ jobs:
           cd reference/ReSkate
           git fetch --tags --force origin
           CURRENT=$(git rev-parse HEAD)
-          LATEST_TAG=$(git tag --sort=-v:refname | head -n1)
+          # By date: upstream moved from v2.x tags to 2026MMDD ones, which a version sort puts below v2.x.
+          LATEST_TAG=$(git tag --sort=-creatordate | head -n1)
           LATEST=$(git rev-parse "${LATEST_TAG}^{commit}")
           echo "Actuel : $CURRENT"
           echo "Dernière release : $LATEST_TAG ($LATEST)"
-          if [ "$CURRENT" = "$LATEST" ]; then
+          # Equal to or behind the pinned commit (main can be ahead of the last tag): never move the submodule back.
+          if git merge-base --is-ancestor "$LATEST" "$CURRENT"; then
             echo "update=false" >> "$GITHUB_OUTPUT"
           else
             echo "update=true" >> "$GITHUB_OUTPUT"
