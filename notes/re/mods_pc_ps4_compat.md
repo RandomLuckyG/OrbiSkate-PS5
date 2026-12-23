@@ -226,3 +226,22 @@ block depot and the shader lookups (no PS4 form). Not tested on the console.
 
 Scratchpad `ana/`: `fb.py` (layout/TOC/region/binary bundle/CAS decode), `modassets.py` (mod bundles and patch assets),
 `ps4.py` (FTP range reads of PS4 CAS, read-only), `cmpbundle.py` (PC vs PS4 bundle diff), `tex.py` (180-byte texture header).
+
+## Fonts, whole copies and additions in custom maps (2026-12-23)
+
+Host results only (mini merge: Skate3_HUD, Unity_Dances_And_Emotes, brassy-bedroom, soeuretwastingshit). Nothing here is
+console tested yet.
+
+- **Font `0x063994C5`**: a plain TrueType file (`00 01 00 00`), 16 zero bytes of metadata, on both platforms. Skate3_HUD's
+  three Noto Sans (61 KiB) against the PS4 game's own (2.6 to 5.9 MiB). Taken as it is. Confidence: probable.
+- **An edit that does not combine** (packed clip tables `cdb_gesture_offboard_static_*`, redirected images of
+  `scoringmultiplier_widget`): when nothing at all of the mods' edits combines, the highest-priority mod's copy is taken
+  whole, as ReSkate does. Refused when it imports files the PS4 game does not have or has a type of another
+  signature or size. The mod's own bytes are kept when no reference is dropped: the packed tables hold NaN bit patterns,
+  which the EBX writer refuses.
+- **Additions in custom maps**: a map brings its own copy of the game's bundles, so what an asset mod adds to them was not
+  loaded there. It is now added to the map's bundle of the same name, along with what the changed EBX import.
+  An added EBX brings the resource of its name, the resource whose 64-bit id its bytes hold (an emote's `.../clip` names
+  `.../keys` this way only) and the chunks whose guid its bytes hold.
+- **Sha1 of `*_nwa` resources** in a music mod's manifest: that of the decoded bytes, where the game's is that of the
+  stored ones. The files themselves read back right.

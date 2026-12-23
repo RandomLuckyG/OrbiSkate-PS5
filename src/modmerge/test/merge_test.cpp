@@ -253,13 +253,17 @@ static int check(const std::string &out) {
                 const auto &a = *assets[k];
                 const auto stored = archive_of(f);
                 const auto bytes = fb::decode_cas(stored);
-                bool ok = mm::vfs::sha1(stored) == a.sha1 && bytes.size() == a.originalSize;
+                // A music mod's manifest holds the sha1 of the decoded bytes (its *_nwa resources): the file is sound.
+                const bool hash = mm::vfs::sha1(stored) == a.sha1 || mm::vfs::sha1(bytes) == a.sha1;
+                bool ok = hash && bytes.size() == a.originalSize;
                 if (a.kind == fb::AssetKind::ebx) (void)fb::ebx::read_document(bytes), ++ebx;
                 else if (a.kind == fb::AssetKind::resource) ++resources;
                 else ++chunks, ok = ok && a.logicalSize == bytes.size();
                 if (!ok) {
                     ++failed;
-                    std::printf("%s %s: sha1 or size does not match the manifest\n", rel.c_str(), a.name.c_str());
+                    std::printf("%s %s: sha1 %s, size %zu against %llu, logical %llu\n", rel.c_str(), a.name.c_str(),
+                                hash ? "ok" : "differs", bytes.size(),
+                                (unsigned long long)a.originalSize, (unsigned long long)a.logicalSize);
                 }
             }
         }
