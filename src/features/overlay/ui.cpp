@@ -611,6 +611,42 @@ static bool load_map_png(int slot, const char *path) {
     return true;
 }
 
+// A PNG file box-filtered down to size x size RGBA (the menu's mod thumbnails); 0 if it cannot be read.
+extern "C" int rs_ui_thumb(const char *path, uint32_t *out, int size) {
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    fseek(f, 0, SEEK_END);
+    const long bytes = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *file = bytes > 0 && bytes <= (1 << 20) ? (unsigned char *)malloc((size_t)bytes) : nullptr;
+    const bool read = file && fread(file, 1, (size_t)bytes, f) == (size_t)bytes;
+    fclose(f);
+    int w = 0, h = 0, n;
+    // Thunderstore icons are 256 x 256: nothing much larger is decoded (the game's libc heap is small).
+    unsigned char *rgba = read && stbi_info_from_memory(file, (int)bytes, &w, &h, &n) && w > 0 && h > 0 && w <= 512 && h <= 512
+                              ? stbi_load_from_memory(file, (int)bytes, &w, &h, &n, 4)
+                              : nullptr;
+    free(file);
+    if (!rgba)
+        return 0;
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            const int x0 = x * w / size, y0 = y * h / size;
+            const int x1 = (x + 1) * w / size > x0 ? (x + 1) * w / size : x0 + 1;
+            const int y1 = (y + 1) * h / size > y0 ? (y + 1) * h / size : y0 + 1;
+            unsigned sum[4] = {};
+            for (int sy = y0; sy < y1; sy++)
+                for (int sx = x0; sx < x1; sx++)
+                    for (int c = 0; c < 4; c++)
+                        sum[c] += rgba[(sy * w + sx) * 4 + c];
+            const unsigned k = (unsigned)((x1 - x0) * (y1 - y0));
+            out[y * size + x] = sum[0] / k | (sum[1] / k) << 8 | (sum[2] / k) << 16 | (sum[3] / k) << 24;
+        }
+    stbi_image_free(rgba);
+    return 1;
+}
+
 // A slot's picture at x0, y0, its middle `rows` rows (a custom tile is shorter than an official one).
 static void blit_slot(int slot, int x0, int y0, int rows) {
     if (g_map_state[slot] != 1)

@@ -475,6 +475,78 @@ static bool list_row(const char *id, const char *text, const char *side, bool cu
     return clicked && enabled;
 }
 
+// The catalog's thumbnails: decoded once, the least recently drawn slot reused. More slots than a page has rows.
+enum { kThumb = 96, kThumbs = 40 };
+static ImTextureData *thumb_of(const char *id) {
+    static struct {
+        char id[72];
+        ImTextureData *tex;
+        uint32_t pixels[kThumb * kThumb];
+        int used;
+    } slot[kThumbs];
+    const int frame = ImGui::GetFrameCount();
+    int oldest = 0;
+    for (int i = 0; i < kThumbs; i++) {
+        if (slot[i].tex && !strcmp(slot[i].id, id)) {
+            slot[i].used = frame;
+            return slot[i].tex;
+        }
+        if (slot[i].used < slot[oldest].used)
+            oldest = i;
+    }
+    static int decoded_at;
+    char path[192];
+    // One decode per frame: a whole page at once would stall the overlay thread.
+    if (decoded_at == frame || !mods_icon_path(id, path, sizeof(path)))
+        return nullptr;
+    decoded_at = frame;
+    auto &s = slot[oldest];
+    static uint32_t pixels[kThumb * kThumb];
+    if (!rs_ui_thumb(path, pixels, kThumb))
+        return nullptr;
+    memcpy(s.pixels, pixels, sizeof(pixels));
+    snprintf(s.id, sizeof(s.id), "%s", id);
+    s.used = frame;
+    if (!s.tex) {
+        s.tex = IM_NEW(ImTextureData)();
+        s.tex->Format = ImTextureFormat_RGBA32, s.tex->Width = s.tex->Height = kThumb, s.tex->BytesPerPixel = 4;
+        s.tex->Pixels = (unsigned char *)s.pixels;
+        s.tex->SetTexID((ImTextureID)(uintptr_t)s.tex), s.tex->SetStatus(ImTextureStatus_OK);
+    }
+    return s.tex;
+}
+
+// A catalog row: the mod's icon, its name, version and whether it is installed. Returns true when pressed.
+static bool package_row(const ModsPackage &k, bool current) {
+    ImGui::PushID(k.id);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x, height = px(72), icon = px(60);
+    const bool clicked = ImGui::InvisibleButton("##package", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
+    if (ImGui::IsItemVisible()) {
+        const bool lit = item_focused();
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        const ImVec2 end(at.x + width, at.y + height), corner(at.x + px(8), at.y + (height - icon) * .5f);
+        rough_rect(draw, at, end, lit ? blue : current ? paper : IM_COL32(26, 26, 26, 200), (unsigned)ImGui::GetItemID() & 0xfff);
+        if (ImTextureData *tex = thumb_of(k.id))
+            draw->AddImage(ImTextureRef((ImTextureID)(uintptr_t)tex), corner, ImVec2(corner.x + icon, corner.y + icon));
+        else
+            draw->AddRectFilled(corner, ImVec2(corner.x + icon, corner.y + icon), IM_COL32(60, 60, 64, 255));
+        const ImU32 ink = lit ? paper : current ? black : paper;
+        const float left = corner.x + icon + px(14);
+        char side[48];
+        snprintf(side, sizeof(side), "%s%s", k.installed ? "installed   " : "", k.version);
+        const ImVec2 size = s_body->CalcTextSizeA(px(15), FLT_MAX, 0, side);
+        draw->PushClipRect(at, ImVec2(end.x - size.x - px(36), end.y), true);
+        draw->AddText(s_bold, px(17), ImVec2(left, at.y + px(16)), ink, k.title);
+        draw->AddText(s_body, px(14), ImVec2(left, at.y + px(42)), lit ? paper : current ? IM_COL32(40, 40, 40, 255) : muted, k.owner);
+        draw->PopClipRect();
+        draw->AddText(s_body, px(15), ImVec2(end.x - size.x - px(18), at.y + (height - size.y) * .5f),
+                      lit ? paper : current ? IM_COL32(40, 40, 40, 255) : muted, side);
+    }
+    ImGui::PopID();
+    return clicked;
+}
+
 // Full screen a card is a group, not a child window: its controls can always be reached by the D-pad.
 static void begin_card(const char *title, const char *subtitle) {
     ImGui::PushID(title);
@@ -2597,6 +2669,129 @@ static void draw_plugin_page(int plugin, const char *title) {
     ImGui::PopID();
 }
 
+// The launcher's sort orders (gui_mods_browse.cpp): pinned packages first, ties by name.
+static const char *const k_sorts[] = {"LAST UPDATED", "MOST DOWNLOADED", "NEWEST", "TOP RATED", "NAME"};
+static int s_catalog_sort; // k_sorts
+// qsort, not std::sort: this toolchain's <algorithm> does not compile here.
+static int by_catalog_sort(const void *left, const void *right) {
+    const ModsPackage &a = *(const ModsPackage *)left, &b = *(const ModsPackage *)right;
+    if (a.pinned != b.pinned)
+        return a.pinned ? -1 : 1;
+    int order = 0;
+    switch (s_catalog_sort) {
+    case 0: order = strcmp(b.updated, a.updated); break;
+    case 1: order = a.downloads == b.downloads ? 0 : a.downloads > b.downloads ? -1 : 1; break;
+    case 2: order = strcmp(b.created, a.created); break;
+    case 3: order = b.rating - a.rating; break;
+    }
+    if (!order)
+        order = strcasecmp(a.title, b.title);
+    return order ? order : strcmp(a.id, b.id);
+}
+
+// The launcher's category menu (gui_mods_browse.cpp): a press takes a category from off to "only these" to "hidden".
+// A grid of tick boxes, the fullest first, so every category shows at once.
+static unsigned long long s_only, s_hidden;
+
+// One category: its box (empty, a green tick, a red cross), name and how many mods. The focus is a blue frame, so the
+// state stays readable under it.
+static bool category_chip(const char *id, const char *name, int mods, int state, float width) {
+    ImGui::PushID(id);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float height = px(46), box = px(22);
+    const bool clicked = ImGui::InvisibleButton("##chip", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
+    const bool focused = item_focused();
+    if (ImGui::IsItemVisible()) {
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        const ImVec2 end(at.x + width, at.y + height);
+        const ImU32 green = IM_COL32(46, 160, 90, 255), red = IM_COL32(200, 62, 62, 255);
+        draw->AddRectFilled(at, end, state == 1 ? IM_COL32(24, 62, 40, 255) : state == 2 ? IM_COL32(66, 28, 28, 255) : IM_COL32(26, 26, 28, 255), px(6));
+        if (focused)
+            draw->AddRect(at, end, blue, px(6), 0, px(3));
+        const ImVec2 b(at.x + px(12), at.y + (height - box) * .5f), c(b.x + box, b.y + box);
+        if (state) {
+            draw->AddRectFilled(b, c, state == 1 ? green : red, px(4));
+            if (state == 1) {
+                draw->AddLine(ImVec2(b.x + box * .2f, b.y + box * .52f), ImVec2(b.x + box * .42f, b.y + box * .75f), paper, px(3));
+                draw->AddLine(ImVec2(b.x + box * .42f, b.y + box * .75f), ImVec2(b.x + box * .82f, b.y + box * .28f), paper, px(3));
+            } else {
+                draw->AddLine(ImVec2(b.x + box * .27f, b.y + box * .27f), ImVec2(b.x + box * .73f, b.y + box * .73f), paper, px(3));
+                draw->AddLine(ImVec2(b.x + box * .73f, b.y + box * .27f), ImVec2(b.x + box * .27f, b.y + box * .73f), paper, px(3));
+            }
+        } else {
+            draw->AddRect(b, c, muted, px(4), 0, px(2));
+        }
+        char count[16];
+        snprintf(count, sizeof(count), "%d", mods);
+        const ImVec2 size = s_body->CalcTextSizeA(px(14), FLT_MAX, 0, count);
+        draw->PushClipRect(at, ImVec2(end.x - size.x - px(20), end.y), true);
+        draw->AddText(s_bold, px(16), ImVec2(c.x + px(12), at.y + (height - px(16)) * .5f), paper, name);
+        draw->PopClipRect();
+        draw->AddText(s_body, px(14), ImVec2(end.x - size.x - px(12), at.y + (height - size.y) * .5f), muted, count);
+    }
+    ImGui::PopID();
+    return clicked;
+}
+
+static bool category_filter(const ModsPackage *list, int n) {
+    static bool open;
+    char name[48], only[96] = "", side[128];
+    int only_count = 0, hidden_count = 0;
+    for (int i = 0; i < 64 && mods_category(i, name, sizeof(name)); i++) {
+        if ((s_only >> i) & 1) {
+            const size_t used = strlen(only);
+            snprintf(only + used, sizeof(only) - used, "%s%s", only_count++ ? ", " : "", name);
+        }
+        hidden_count += (int)((s_hidden >> i) & 1);
+    }
+    if (only_count && hidden_count)
+        snprintf(side, sizeof(side), "Only %s, %d hidden", only, hidden_count);
+    else if (only_count)
+        snprintf(side, sizeof(side), "Only %s", only);
+    else if (hidden_count)
+        snprintf(side, sizeof(side), "%d hidden", hidden_count);
+    else
+        snprintf(side, sizeof(side), "All");
+    if (list_row("##categories", open ? "Categories   (press to close)" : "Categories   (press to choose)", side, false, true))
+        open = !open;
+    if (!open)
+        return false;
+    note("Press a category once to show only it, twice to hide it, three times to clear it. Green tick: shown. Red cross: hidden.");
+    int count[64] = {}, order[64], used = 0;
+    for (int i = 0; i < n; i++)
+        for (int c = 0; c < 64; c++)
+            count[c] += (int)((list[i].categories >> c) & 1);
+    for (int c = 0; c < 64 && mods_category(c, name, sizeof(name)); c++) {
+        int at = used++;
+        for (; at > 0 && count[order[at - 1]] < count[c]; at--)
+            order[at] = order[at - 1];
+        order[at] = c;
+    }
+    bool changed = false;
+    const float gap = ImGui::GetStyle().ItemSpacing.x, width = (ImGui::GetContentRegionAvail().x - 2 * gap) / 3;
+    for (int i = 0; i < used; i++) {
+        const int c = order[i];
+        const unsigned long long bit = 1ull << c;
+        mods_category(c, name, sizeof(name));
+        char id[16];
+        snprintf(id, sizeof(id), "##cat-%d", c);
+        if (i % 3)
+            ImGui::SameLine();
+        if (category_chip(id, name, count[c], s_only & bit ? 1 : s_hidden & bit ? 2 : 0, width)) {
+            if (s_only & bit)
+                s_only &= ~bit, s_hidden |= bit;
+            else if (s_hidden & bit)
+                s_hidden &= ~bit;
+            else
+                s_only |= bit;
+            changed = true;
+        }
+    }
+    if ((only_count || hidden_count) && primary_button("CLEAR CATEGORIES"))
+        s_only = s_hidden = 0, changed = true;
+    return changed;
+}
+
 static void draw_mods_page(void) {
     static ModsRow rows[64];
     static int row_count = -1, row_sel;
@@ -2614,6 +2809,8 @@ static void draw_mods_page(void) {
     const bool busy = mods_busy(), jobs = mods_job_running() != 0;
     char message[200];
     mods_message(message, sizeof(message));
+    if (!jobs && !busy && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) // Triangle, as the footer says
+        mods_refresh();
 
     static const char *const k_tabs[] = {"INSTALLED", "GET MODS", "PLUGINS"};
     const int tab = category_tabs(k_tabs, 3);
@@ -2644,6 +2841,22 @@ static void draw_mods_page(void) {
                     row_sel++;
                 break;
             }
+            // Two presses, and only on the mod that was armed: a delete cannot be undone.
+            static double armed = -10.0;
+            static char armed_name[sizeof(m.name)];
+            const bool sure = ImGui::GetTime() - armed < 4.0 && !strcmp(armed_name, m.name);
+            if (!busy && !jobs &&
+                primary_button(sure ? "PRESS AGAIN TO DELETE###delete-mod" : "DELETE###delete-mod", true,
+                               "Removes this mod from the console. Apply afterwards.")) {
+                if (sure) {
+                    if (mods_delete(m.name) == 0 && row_sel > 0)
+                        row_sel--;
+                    armed = -10.0;
+                } else {
+                    armed = ImGui::GetTime();
+                    snprintf(armed_name, sizeof(armed_name), "%s", m.name);
+                }
+            }
         }
         end_card();
         begin_card("APPLY", "Merges the enabled mods into the patch the game loads. Untested on console.");
@@ -2672,14 +2885,40 @@ static void draw_mods_page(void) {
             for (int i = 0; i < n && i < catalog_cap; i++)
                 if (mods_catalog_get(i, &catalog[catalog_count]) == 0)
                     catalog_count++;
+            qsort(catalog, (size_t)catalog_count, sizeof(ModsPackage), by_catalog_sort);
             catalog_serial = serial;
             catalog_sel = catalog_sel < catalog_count ? catalog_sel : -1;
         }
         catalog_seen = state;
         begin_card("CATALOG", "Thunderstore, ReSkate community (the launcher's list)");
         keyboard_running(); // a typed search lands in s_mods_search
-        if (message[0])
+        char progress[96];
+        if (mods_status(progress, sizeof(progress))) {
+            note(progress);
+            // Two presses: one by accident, on the way out of the menu, would throw away a long download.
+            static double armed = -10.0;
+            const bool sure = ImGui::GetTime() - armed < 4.0;
+            if (jobs && !busy &&
+                primary_button(sure ? "PRESS AGAIN TO CANCEL###cancel-dl" : "CANCEL DOWNLOAD###cancel-dl", true,
+                               "Stops the download; nothing is installed.")) {
+                if (sure)
+                    mods_cancel();
+                armed = sure ? -10.0 : ImGui::GetTime();
+            }
+        } else if (message[0])
             note(message);
+        if (const int waiting = mods_queue_count()) {
+            static bool open;
+            char label[48], name[72];
+            snprintf(label, sizeof(label), "DOWNLOADS (%d) %s###queue", waiting, open ? "-" : "+");
+            if (primary_button(label, true, "The mods waiting to download."))
+                open = !open;
+            for (int q = 0; open && mods_queue_get(q, name, sizeof(name)); q++) {
+                snprintf(buf, sizeof(buf), "REMOVE %s###queue-%d", name, q);
+                if (primary_button(buf, true, "Takes it out of the queue."))
+                    mods_queue_remove(name);
+            }
+        }
         if (state == 0 || state == 3) {
             if (state == 3)
                 note("The catalog could not be fetched.");
@@ -2698,6 +2937,12 @@ static void draw_mods_page(void) {
             if (strcmp(last_search, s_mods_search))
                 snprintf(last_search, sizeof(last_search), "%s", s_mods_search), page = 0, catalog_sel = -1;
             search_row("mods-search", s_mods_search, IME_FOR_MODS_SEARCH, "Search mods");
+            if (choice_row("Sort by", "The launcher's orders.", s_catalog_sort, k_sorts, 5)) {
+                qsort(catalog, (size_t)catalog_count, sizeof(ModsPackage), by_catalog_sort);
+                page = 0, catalog_sel = -1;
+            }
+            if (category_filter(catalog, catalog_count))
+                page = 0, catalog_sel = -1;
             const size_t len = strlen(s_mods_search);
             auto has = [len](const char *text) {
                 for (; *text; text++)
@@ -2710,17 +2955,29 @@ static void draw_mods_page(void) {
                 const ModsPackage &k = catalog[i];
                 if (len && !has(k.title) && !has(k.owner) && !has(k.id))
                     continue;
+                if ((k.categories & s_hidden) || (s_only && !(k.categories & s_only)))
+                    continue;
                 const int at = found++;
                 if (at < page * kPage || at >= (page + 1) * kPage)
                     continue;
+                if (package_row(k, i == catalog_sel))
+                    catalog_sel = i == catalog_sel ? -1 : i;
+                if (i != catalog_sel)
+                    continue;
                 // The chosen mod opens under its row.
+                ImGui::PushID(i);
                 snprintf(buf, sizeof(buf), "%s, %.1f MB, %llu downloads", k.owner, (double)k.size / (1024.0 * 1024.0), k.downloads);
                 info_row("By", buf);
                 if (k.description[0])
                     note(k.description);
-                if (primary_button(k.installed ? "INSTALL AGAIN" : "INSTALL", !jobs && !busy,
+                const bool queued = mods_queued(k.id) != 0;
+                if (primary_button(queued ? "IN THE QUEUE" : k.installed ? "INSTALL AGAIN" : "INSTALL", !queued && !busy,
                                    "Downloads it and its dependencies into /data/OrbiSkate/mods/, then enables it."))
                     mods_install_async(k.id);
+                // The progress under the pressed button too: the line at the card's top is scrolled away.
+                if (mods_status(progress, sizeof(progress)))
+                    note(progress);
+                ImGui::PopID();
             }
             const int pages = found ? (found + kPage - 1) / kPage : 1;
             page = page < pages ? page : pages - 1;
@@ -2934,7 +3191,11 @@ static void draw_settings_page(void) {
     }
     if (tab == 2) {
         begin_card("FRAME RATE", nullptr);
-        info_row("60 fps (replay editor disabled)", "Pooka's optimized initfs, through the AFR plugin.");
+        bool s_60 = fps60_enabled() != 0;
+        if (toggle_row("60 fps (experimental)", "If the console cannot hold it, the game slows down and this turns off.", s_60))
+            fps60_set_enabled(s_60);
+        if (fps60_gave_up())
+            note("Turned off: the frame rate did not go up.");
         static float s_render_scale = 1.0f;
         static bool s_scale_on;
         if (toggle_row("Lower render scale (session)", "Render below the screen's resolution.", s_scale_on))
@@ -3201,6 +3462,8 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
         across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_CIRCLE, -1, s_page == PAGE_HOME ? "Close" : "Back") + px(26);
         across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_L1, GLYPH_R1, "Pages") + px(26);
         across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_L2, GLYPH_R2, "Sections") + px(26);
+        if (s_page == PAGE_MODS)
+            across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_TRIANGLE, -1, "Refresh") + px(26);
         across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_R, -1, "Scroll") + px(40);
         if (s_hint && s_hint[0]) {
             // Wrapped (two lines fit): a controller has no tooltip to read the rest in.

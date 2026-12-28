@@ -533,6 +533,13 @@ int travel_queue_destination(int index) {
 }
 
 // Index of a destination by its level asset (the client's LevelDescription lm_level), -1 if it is not one of ours.
+int travel_is_custom_map(const char *asset) {
+    for (int i = 0; i < g_custom_count; i++)
+        if (ieq(g_custom[i].asset, asset))
+            return 1;
+    return 0;
+}
+
 int travel_level_index(const char *asset) {
     for (int i = 0; asset && *asset && i < travel_destination_count(); i++)
         if (ieq(asset, destination_asset(i)))

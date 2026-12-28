@@ -165,6 +165,7 @@ static void on_client_tick(uint64_t client) {
     render_object_watch(state);
 #endif
     uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
+    load_screen_tick(state);
     if (state != last_state || type != last_type || asset != last_asset) {
         char level[160], lm[160];
         last_state = state, last_type = type, last_asset = asset;

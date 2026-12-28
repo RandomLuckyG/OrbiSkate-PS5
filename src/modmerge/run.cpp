@@ -153,11 +153,10 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
 // probe, orbiskate.log 2026-12-13). The jailbreak lifts the whole process's sandbox for the call: the game waits for
 // the boot merge, and the merge links only then (vfs/merge.cpp).
 bool mm::hard_link(const std::string &from, const std::string &to) {
-    alignas(8) unsigned char backup[128] = {}; // struct jailbreak_backup (GoldHEN.h), 72 bytes
-    if (sys_sdk_jailbreak(backup) != 0) return false;
-    const int rc = orbis_syscall(9, from.c_str(), to.c_str());
-    sys_sdk_unjailbreak(backup);
-    return rc == 0;
+    // PS5 without GoldHEN: syscall 500 (sys_sdk_jailbreak) is absent and would risk SIGSYS; fall back to normal copy.
+    (void)from;
+    (void)to;
+    return false;
 }
 
 bool mm::rename_file(const std::string &from, const std::string &to) {
@@ -240,6 +239,25 @@ std::set<std::string> g_notified; // the mods a boot merge has shown a notificat
 bool g_notify;                    // a boot merge: a live one has the in-game toast
 char g_shown[96];                 // the boot merge's last notification, repeated while it runs (under g_status_lock)
 std::atomic_flag g_notify_lock = ATOMIC_FLAG_INIT; // rs_notify fills one static request
+unsigned long g_notified_at;                       // sceKernelGetProcessTime() of the last step shown (merge thread)
+// A notification stays about 5 s and the system queues the rest: steps sent faster than this filled the screen.
+constexpr unsigned long kStepGap = 6'000'000;
+// One percentage from the start of a boot merge to the game: each step has its share, and inside a long step (a map
+// takes a minute and reports nothing) the number creeps towards the step's end. An estimate, not a measure.
+std::atomic<int> g_percent{0}, g_percent_cap{0};
+
+void share(int from, int to) {
+    if (from > g_percent.load()) g_percent.store(from);
+    g_percent_cap.store(to);
+}
+
+// "OrbiSkate 40% [####------]" and the step under it.
+void bar(char *out, std::size_t n, const char *step) {
+    const int percent = g_percent.load();
+    char cells[11] = "----------";
+    for (int i = 0; i < percent / 10 && i < 10; ++i) cells[i] = '#';
+    std::snprintf(out, n, "OrbiSkate %d%% [%s]\n%.70s", percent, cells, step);
+}
 
 void notify(const char *text) {
     while (g_notify_lock.test_and_set(std::memory_order_acquire)) {
@@ -318,17 +336,29 @@ void mm::progress(const std::string &what, std::size_t index, std::size_t total)
     // the merge reaches it, then the custom maps' steps (their new superbundles, the longest part) and the patch.
     if (!g_notify || !g_notified.insert(what).second) return;
     if (what == "the patch") std::snprintf(text, sizeof text, "Writing the mod patch");
-    else if (what == "the game index") std::snprintf(text, sizeof text, "Custom maps\nIndexing the game's files (once)");
-    else if (what == "maps kept") std::snprintf(text, sizeof text, "Custom maps\n%zu of %zu kept from the last merge", index, total);
+    else if (what == "the game index") std::snprintf(text, sizeof text, "Custom maps: indexing the game files (once)");
+    else if (what == "maps kept") std::snprintf(text, sizeof text, "Custom maps: %zu of %zu kept", index, total);
     else if (what.rfind("map:", 0) == 0)
-        std::snprintf(text, sizeof text, "Building custom map %zu/%zu\n%.70s", index, total, display_name(what.substr(4)).c_str());
-    else if (total) std::snprintf(text, sizeof text, "Merging mod %zu/%zu\n%.75s", index, total, display_name(what).c_str());
-    else std::snprintf(text, sizeof text, "Merging mod\n%.80s", display_name(what).c_str());
+        std::snprintf(text, sizeof text, "Map %zu/%zu: %.55s", index, total, display_name(what.substr(4)).c_str());
+    else if (total) std::snprintf(text, sizeof text, "Mod %zu/%zu: %.55s", index, total, display_name(what).c_str());
+    else std::snprintf(text, sizeof text, "Mod: %.60s", display_name(what).c_str());
     while (g_status_lock.test_and_set(std::memory_order_acquire)) {
     }
     std::snprintf(g_shown, sizeof g_shown, "%s", text);
     g_status_lock.clear(std::memory_order_release);
-    notify(text);
+    const int i = static_cast<int>(index), of = static_cast<int>(total ? total : 1);
+    if (what == "the patch") share(88, 99);
+    else if (what == "the game index") share(20, 35);
+    else if (what == "maps kept") share(35, 40);
+    else if (what.rfind("map:", 0) == 0) share(35 + 50 * (i - 1) / of, 35 + 50 * i / of);
+    else share(5 + 15 * (i > 0 ? i - 1 : 0) / of, 5 + 15 * (i > 0 ? i : 1) / of);
+    // Only the current step, and only once the one before it is gone; the steps in between are not queued.
+    const unsigned long now = sceKernelGetProcessTime();
+    if (now - g_notified_at < kStepGap) return;
+    g_notified_at = now;
+    char shown[160];
+    bar(shown, sizeof shown, text);
+    notify(shown);
 }
 
 extern "C" int modmerge_status(char *out, unsigned n) {
@@ -357,6 +387,25 @@ void run() {
         }
         const auto stamp = mm::vfs::stamp(root, kStampVersion);
         const auto last = read_text(stamp_file);
+        // PS5: the patch merged while the game ran (run_live, a map enabled): it only has to take the old one's place.
+        const auto next = root + "/patch.next", next_stamp = root + "/patch.next.stamp";
+        if (mm::file_exists(next_stamp)) {
+            const auto ready = read_text(next_stamp);
+            mm::remove_tree(next_stamp);
+            const bool with_patch = ready == "patch\n" + stamp && mm::file_exists(next + "/layout.toc");
+            if (with_patch || ready == "none\n" + stamp) {
+                mm::remove_tree(stamp_file);
+                mm::remove_tree(patch);
+                if (with_patch && sceKernelRename(next.c_str(), patch.c_str()) != 0)
+                    throw std::runtime_error("cannot rename " + next);
+                write_text(stamp_file, ready);
+                mm::remove_tree(next);
+                rs_log("OrbiSkate: modmerge: the patch merged in game is in place (%s)", stamp.c_str());
+                notify("OrbiSkate\nMods ready, the game starts");
+                return;
+            }
+        }
+        mm::remove_tree(next); // half merged, or the mods changed since
         if (last == "none\n" + stamp || (last == "patch\n" + stamp && mm::file_exists(patch + "/layout.toc"))) {
             rs_log("OrbiSkate: modmerge: mods unchanged since the last merge (%s), %s", stamp.c_str(),
                    last[0] == 'p' ? "patch kept" : "no patch");
@@ -367,7 +416,13 @@ void run() {
             return;
         }
         rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
-        notify("Mods changed: merging them\nThe game starts once it is done");
+        g_percent.store(0);
+        share(1, 5);
+        char head[96], first[160];
+        std::snprintf(head, sizeof head, "Merging %zu mod(s), the game starts after", enabled_mods().size());
+        bar(first, sizeof first, head);
+        notify(first);
+        g_notified_at = sceKernelGetProcessTime();
         g_notified.clear();
         g_notify = true;
         mm::remove_tree(stamp_file);
@@ -384,8 +439,8 @@ void run() {
         const unsigned long ms = (sceKernelGetProcessTime() - start) / 1000;
         rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch", ms);
         char text[128];
-        std::snprintf(text, sizeof text, changed ? "Mods merged in %lu s" : "Mods merged in %lu s\nNothing the PS4 game can use",
-                      (ms + 999) / 1000);
+        std::snprintf(text, sizeof text, "OrbiSkate 100%% [##########]\n%s in %lu s, the game starts",
+                      changed ? "Mods merged" : "Nothing to merge", (ms + 999) / 1000);
         notify(text);
     } catch (const std::exception &e) {
         rs_log("OrbiSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
@@ -418,6 +473,29 @@ int run_live() {
             rs_log("OrbiSkate: modmerge: live: mods unchanged (%s)", stamp.c_str());
             return 2;
         }
+        // PS5: a new map cannot be mounted by the running game, and a live merge left one out (Mirage, 2026-12-28).
+        // So with a map enabled: a whole merge now, beside the mounted patch, which the next boot only moves in.
+        // Nothing is reused from the mounted patch: that would take its files from the running game.
+        for (const auto &name : enabled_mods())
+            if (mm::file_exists(root + "/" + name + "/reskate-levels.json")) {
+                const auto next = root + "/patch.next", next_stamp = root + "/patch.next.stamp";
+                rs_log("OrbiSkate: modmerge: live: a map is enabled, merging for the next start");
+                mm::remove_tree(stamp_file); // if this fails or the game closes, the next boot merges
+                mm::remove_tree(next_stamp);
+                mm::remove_tree(next);
+                fs::create_directories(next);
+                g_percent.store(0);
+                share(1, 5);
+                g_notified.clear();
+                g_notified_at = sceKernelGetProcessTime();
+                g_notify = true;
+                const unsigned long begun = sceKernelGetProcessTime();
+                const bool changed = mm::vfs::merge("/app0/Data", root, next, {}, {}, kStampVersion);
+                write_text(next_stamp, (changed ? "patch\n" : "none\n") + stamp);
+                rs_log("OrbiSkate: modmerge: live: merged for the next start in %lu ms",
+                       (sceKernelGetProcessTime() - begun) / 1000);
+                return 1;
+            }
         rs_log("OrbiSkate: modmerge: live: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
         mm::remove_tree(staging);
         fs::create_directories(staging);
@@ -508,12 +586,14 @@ bool on_merge_thread(Job &job) {
     // again every 10 s with the time so far, so the screen never stays empty.
     for (unsigned s = 1; !job.done.load(std::memory_order_acquire); ++s) {
         sceKernelUsleep(1000000);
-        if (s % 10 || !g_notify) continue;
-        char text[160];
+        if (s % 6 || !g_notify) continue;
+        g_percent.store(g_percent.load() + (g_percent_cap.load() - g_percent.load()) / 5);
+        char step[96], text[160];
         while (g_status_lock.test_and_set(std::memory_order_acquire)) {
         }
-        std::snprintf(text, sizeof text, "%s\nStill merging: %u:%02u", g_shown[0] ? g_shown : "Merging mods", s / 60, s % 60);
+        std::snprintf(step, sizeof step, "%s", g_shown[0] ? g_shown : "Merging mods");
         g_status_lock.clear(std::memory_order_release);
+        bar(text, sizeof text, step);
         notify(text);
     }
     scePthreadJoin(thread, nullptr);

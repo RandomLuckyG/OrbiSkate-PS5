@@ -821,6 +821,7 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_SUPERBUNDLE_VTABLE 0xbccb1f8ull
 #define ADDR_CHUNK_NAME_SUFFIX 0xa37c016ull
 #define ADDR_LOAD_SCREEN_VTABLE 0xbcd6718ull
+#define ADDR_LOAD_SCREEN_EXIT_SLOT 0x7a28200ull // primary slot +0x28, exit(reason, immediate): notes/re/runtime_load_screen.md
 #define ADDR_LOGIN_MANAGER_VTABLE 0xba4eb28ull
 #define ADDR_LOGIN_STATE 0x68
 #define ADDR_LOGIN_STATE_NAMES 0xb9a2468ull

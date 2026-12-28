@@ -23,7 +23,8 @@ static struct {
     {"pause_tabs_probe", 0}, {"texture_probe", 1}, {"game_texture_probe", 1}, {"load_screen_probe", 1}, {"own_pages", 1}, {"native_body", 0}, {"tab_overlay", 0}, {"hub_pages", 1}, {"page_probe", 0}, {"backdrop_probe", 0}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"mp_remote", 1}, {"mp_cosmetics", 1}, {"mp_objects", 1}, {"voice", 1}, {"mp_collision", 1}, {"online", 0}, {"online_selftest", 0}, {"online_pair_on_boot", 1}, {"gameplay_activities", 0}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"display_dump", 1}, {"coop_probe", 0}, {"gpu_overlay", 0}, {"gpu_submit_probe", 1}, {"noclip_hooks", 1}, {"no_bail_hooks", 1}, {"physics_steps_hooks", 1}, {"no_bail", 0}, {"return_after_bail", 0}, {"low_camera", 0}, {"first_person_cycle", 0}, {"low_camera_board", 1}, {"dark_pop", 0}, {"freecam", 1}, {"replay_drafts", 1}, {"trace_export", 1}, {"log_placements", 1}, {"local_placements", 1}, {"park_editor", 0}, {"population", 0}, {"population_all_ghosts", 0}, {"fog", 0}, {"atmosphere", 1}, {"filmic", 1}, {"crash_log", 1},
     // Update of the plugin itself (features/update/): the check and the download run on their own thread. auto_update=0
     // only announces a new build (toast + menu); a downloaded one is installed at the next start either way.
-    {"update_check", 1}, {"auto_update", 1},
+    // Disabled by default in the PS5 fork so upstream builds never overwrite our build.
+    {"update_check", 0}, {"auto_update", 0},
     // Mods phase 0 (features/mods/probe.c): lists /app0/Data and /download0 in the log, copies the top-level TOCs to
     // /data/OrbiSkate/probe/. File I/O only, own thread, 30 s after boot. Done once (run of 9752859): off.
     {"mods_probe", 0},

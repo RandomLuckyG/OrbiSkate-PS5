@@ -46,10 +46,19 @@ static void download_lock(void) {
 // timeouts. Returns 1 on success; on any failure the existing file is left as is.
 int rs_download(const char *url, const char *path) { return rs_download_max(url, path, RS_DOWNLOAD_MAX); }
 
-int rs_download_max(const char *url, const char *path, uint64_t max) {
+static volatile int s_cancel;
+void rs_download_cancel(void) { s_cancel = 1; }
+
+#define RS_DOWNLOAD_TRIES 5
+
+int rs_download_max(const char *url, const char *path, uint64_t max) { return rs_download_counted(url, path, max, NULL); }
+
+int rs_download_counted(const char *url, const char *path, uint64_t max, volatile uint64_t *done) {
     rs_log("OrbiSkate: download %s: start", url);
     download_lock();
     s_last_status = 0;
+    if (done)
+        s_cancel = 0;
     int32_t http = rs_http_context();
     if (http < 0) {
         __sync_lock_release(&s_busy);
@@ -70,22 +79,68 @@ int rs_download_max(const char *url, const char *path, uint64_t max) {
     ((int32_t (*)(int32_t, uint32_t))sceHttpSetRecvTimeOut)(tmpl, RS_DOWNLOAD_TIMEOUT_US);
     // A release asset is a redirect to the file on some storage backends, and the update is downloaded from there.
     ((int32_t (*)(int32_t, int32_t))sceHttpSetAutoRedirect)(tmpl, 1);
-    conn = sceHttpCreateConnectionWithURL(tmpl, url, true);
-    req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, ORBIS_METHOD_GET, url, 0) : -1;
-    if (req < 0 || sceHttpSendRequest(req, NULL, 0) < 0 || sceHttpGetStatusCode(req, &status) < 0 || status != 200)
-        goto done;
-    fd = sceKernelOpen(part, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
-    if (fd < 0)
-        goto done;
+    // A counted download (a mod, hundreds of MB) that breaks off asks for the rest of the file and goes on, up to
+    // RS_DOWNLOAD_TRIES requests. The others are small and are tried once.
     static uint8_t buf[16 * 1024]; // one caller at a time (the save thread)
-    for (;;) {
-        int32_t n = sceHttpReadData(req, buf, sizeof(buf));
-        if (n == 0) {
-            ok = total > 0;
+    for (int attempt = 0; attempt < (done ? RS_DOWNLOAD_TRIES : 1); attempt++) {
+        if (req >= 0)
+            sceHttpDeleteRequest(req);
+        if (conn >= 0)
+            sceHttpDeleteConnection(conn);
+        req = -1;
+        conn = sceHttpCreateConnectionWithURL(tmpl, url, true);
+        req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, ORBIS_METHOD_GET, url, 0) : -1;
+        char range[40];
+        if (req >= 0 && total) {
+            snprintf(range, sizeof(range), "bytes=%lu-", (unsigned long)total);
+            sceHttpAddRequestHeader(req, "Range", range, 0);
+        }
+        int32_t code = 0;
+        if (req < 0 || sceHttpSendRequest(req, NULL, 0) < 0 || sceHttpGetStatusCode(req, &code) < 0 ||
+            (code != 200 && !(code == 206 && total))) {
+            rs_log("OrbiSkate: download: request %d failed (HTTP %d) at %lu bytes", attempt + 1, code, (unsigned long)total);
+        } else {
+            status = 200;
+            if (code == 200) { // from the start (the first request, or a server that ignored the range)
+                if (fd >= 0)
+                    sceKernelClose(fd);
+                fd = sceKernelOpen(part, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+                total = 0;
+                if (fd < 0)
+                    break;
+            }
+            int32_t n = 0;
+            int fatal = 0;
+            for (;;) {
+                n = sceHttpReadData(req, buf, sizeof(buf));
+                if (n <= 0)
+                    break;
+                if ((total += (uint64_t)n) > max || (int64_t)sceKernelWrite(fd, buf, (size_t)n) != n) {
+                    rs_log("OrbiSkate: download: too large or the write failed at %lu bytes", (unsigned long)total);
+                    fatal = 1;
+                    break;
+                }
+                if (done) {
+                    *done = total;
+                    if (s_cancel)
+                        break;
+                }
+            }
+            if (fatal)
+                break;
+            if (n == 0) {
+                ok = total > 0;
+                break;
+            }
+            if (!s_cancel)
+                rs_log("OrbiSkate: download: request %d broke off (0x%x) at %lu bytes", attempt + 1, n, (unsigned long)total);
+        }
+        if (done && s_cancel) {
+            rs_log("OrbiSkate: download: cancelled at %lu bytes", (unsigned long)total);
             break;
         }
-        if (n < 0 || (total += (uint64_t)n) > max || (int64_t)sceKernelWrite(fd, buf, (size_t)n) != n)
-            break;
+        if (done)
+            sceKernelUsleep(2000000);
     }
 done:
     if (fd >= 0) {

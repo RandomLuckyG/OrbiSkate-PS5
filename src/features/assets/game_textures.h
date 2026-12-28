@@ -19,3 +19,4 @@ int game_custom_pictures_done(void);
 // Diagnostic hooks on the loading screen's update and row-finder functions (load_screen_probe): log only.
 void load_screen_probe_start(void);
 void load_screen_set_destination(const char *lm); // the level being loaded, from the client tick
+void load_screen_tick(uint32_t client_state);    // closes a custom map's loading screen that stayed up

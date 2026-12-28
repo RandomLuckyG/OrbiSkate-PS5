@@ -31,3 +31,12 @@ expr_*.bin
 # Game data: the optimized initfs is installed on the console through AFR, never committed
 initfs_*
 spotifyps4/
+
+# PS5 local build, game packages and console logs
+build-output/
+test-results/
+ps4-pkg/
+__pycache__/
+*.pyc
+ps5/ps5_mod_env.elf
+CLAUDE.local.md

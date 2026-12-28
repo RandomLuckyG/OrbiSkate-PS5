@@ -30,12 +30,26 @@ typedef struct {
     char description[200];
     unsigned long long size, downloads;
     bool installed;
+    char created[20], updated[20]; // ISO dates to the second: they sort as text
+    int rating;
+    bool pinned;
+    unsigned long long categories; // bit i: mods_category(i)
 } ModsPackage;
 void mods_catalog_request(void);
+void mods_refresh(void); // the catalog fetched again, failed icons retried, the installed mods read again
 int mods_catalog_state(void);
 int mods_catalog_count(void);
 int mods_catalog_get(int i, ModsPackage *out); // 0 = ok
 void mods_install_async(const char *mod_id);
+int mods_category(int i, char *out, unsigned n); // Thunderstore category i of the catalog; 0 past the last
+void mods_cancel(void); // the download under way (an extraction runs to its end)
+// The download queue: mods_install_async adds to it, one job works through it. get: 1 while i is in it.
+int mods_queue_count(void);
+int mods_queue_get(int i, char *out, unsigned n);
+int mods_queued(const char *id); // 1 downloading or waiting
+void mods_queue_remove(const char *id);
+// The catalog entry's icon: 1 with its PNG's path once on the console, else 0 (and the download is queued).
+int mods_icon_path(const char *id, char *out, unsigned n);
 
 // mods.json order (highest priority first) and the mods on disk, as the launcher keeps them.
 typedef struct {
@@ -46,6 +60,7 @@ typedef struct {
 int mods_installed(ModsRow *rows, int max);        // reads the disk: not every frame
 int mods_set_enabled(const char *name, bool on);   // 0 = ok, -1 busy or failed
 int mods_move(const char *name, int delta);        // -1 up (higher priority), +1 down; 0 = ok
+int mods_delete(const char *name);                 // removes the mod's folder and its mods.json entry; 0 = ok
 
 #ifdef __cplusplus
 }

@@ -103,9 +103,26 @@ static int is_replay_keyframe(const char *key) {
     return 0;
 }
 
+// ReSkate own_defaults: menu narration starts off. Only while nothing is saved for it, so a player who turns it on keeps it.
+static void narration_off(uint64_t group, const char *key, int location, const NativeValue *result) {
+    SaveDbNativeOption o;
+    memset(&o, 0, sizeof(o));
+    double current;
+    if (location != 0 || !key || !g_set_installed || strcmp(key, "Accessibility_Party_Menu_Narration") ||
+        save_db_native_option(location, key, &o) != 0 || native_value(result, &current) != 1)
+        return;
+    o.location = location, o.kind = 1, o.value = 0;
+    read_cstr((uint64_t)key, o.key, sizeof(o.key));
+    if (current != 0 && !restore(group, key, result->type, 1, &o))
+        return;
+    if (save_db_record_native_option(&o))
+        rs_log("OrbiSkate: [+%lu ms] native settings: menu narration off by default", elapsed_ms());
+}
+
 static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     const NativeValue *result = native_get(group, key);
     int location = group_location(group);
+    narration_off(group, key, location, result);
     SaveDbNativeOption saved;
     double current;
     int kind;

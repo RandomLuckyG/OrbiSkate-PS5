@@ -256,8 +256,9 @@ static int ensure(TodNode *n, int want, int requested, int loaded, int *sent, co
 void time_of_day_tick(void) {
     static int s_loaded;
     if (!s_loaded) { // the time picked before the last restart
-        int saved = (int)cfg_value("time_of_day", 0.0f);
-        s_loaded = 1, g_choice = saved < 0 || saved > 7 ? 0 : saved;
+        int saved = (int)cfg_value("time_of_day", 7.0f); // Weather day
+        // Default (0) showed a black screen on the console (2026-12-28): a start never begins on it.
+        s_loaded = 1, g_choice = saved < 1 || saved > 7 ? 7 : saved;
     }
     static unsigned long next_ms;
     if (!g_ready)
@@ -314,8 +315,9 @@ void time_of_day_tick(void) {
 }
 
 int rs_time_of_day(void) { return g_choice; }
+void rs_time_of_day_show(int choice) { g_choice = choice < 0 || choice > 7 ? 0 : choice; }
 void rs_time_of_day_set(int choice) {
-    g_choice = choice < 0 || choice > 7 ? 0 : choice;
+    rs_time_of_day_show(choice);
     cfg_value_set("time_of_day", (float)g_choice); // kept in menu.ini: the same time comes back after a restart
 }
 int rs_time_of_day_available(void) {
@@ -356,6 +358,7 @@ void hook_time_of_day(void) {}
 void time_of_day_tick(void) {}
 int rs_time_of_day(void) { return 0; }
 void rs_time_of_day_set(int choice) { (void)choice; }
+void rs_time_of_day_show(int choice) { (void)choice; }
 int rs_time_of_day_available(void) { return 0; }
 const char *rs_time_of_day_status(void) { return "Not on this game version."; }
 int rs_world_layer_get(int index, char *name, unsigned long size, int *mode, int *loaded) { return 0; }

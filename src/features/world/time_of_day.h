@@ -15,6 +15,7 @@ void time_of_day_tick(void);
    TOD_7_WeatherNight, content swapped in the game). */
 int rs_time_of_day(void);
 void rs_time_of_day_set(int choice); /* any thread: the client tick applies it */
+void rs_time_of_day_show(int choice); /* the same, without keeping it in menu.ini */
 /* In a level, hooks on, and all seven time layers of the level seen. */
 int rs_time_of_day_available(void);
 /* What the last tick did ("Loaded", "Loading...", "Waiting for the old time of day", ...). */

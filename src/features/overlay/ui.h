@@ -14,6 +14,8 @@ extern "C" {
 
 // Runs one ImGui frame and returns the opaque RGBA8 image (R in the lowest byte), RS_UI_W x RS_UI_H.
 const uint32_t *rs_ui_frame(void);
+// A PNG file (512 x 512 at most) scaled to size x size RGBA8 into `out`; 0 if it cannot be read.
+int rs_ui_thumb(const char *path, uint32_t *out, int size);
 // Counts the frames really redrawn: the image is unchanged while it stays the same.
 uint32_t rs_ui_serial(void);
 // Nametag labels (overlay.c): text[i] drawn in row i of an RS_UI_W x (RS_LABEL_ROWS * RS_LABEL_H) image, transparent where alpha is 0;

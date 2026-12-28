@@ -16,6 +16,9 @@ int32_t rs_http_context(void);
 
 int rs_download(const char *url, const char *path); // at most 8 MiB
 int rs_download_max(const char *url, const char *path, uint64_t max); // the same, at most `max` bytes
+// rs_download_max that keeps *done at the bytes received so far.
+int rs_download_counted(const char *url, const char *path, uint64_t max, volatile uint64_t *done);
+void rs_download_cancel(void); // the counted download under way fails; the others are left alone
 // One JSON / form request, reply in out: the HTTP status, 0 on a transport failure (core/download.c). Off the game thread.
 int rs_http(int method, const char *url, const char *content_type, const char *body, const char *bearer, char *out,
             size_t cap, uint32_t timeout_us);
