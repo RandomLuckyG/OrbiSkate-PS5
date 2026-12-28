@@ -33,6 +33,8 @@ float overlay_flip_rate(void) { return g_flip_rate; }
 static void *g_buffers[RS_OVERLAY_MAX_BUFFERS];
 static volatile int g_buffer_count;
 static OrbisVideoOutBufferAttribute g_attr;
+static volatile int g_screen_black; // the game's last sampled frame was (almost) all black
+int overlay_screen_black(void) { return g_screen_black; }
 
 static int32_t voreg_hook(int32_t handle, int32_t start, void *const *addrs, int32_t num, const OrbisVideoOutBufferAttribute *attr) {
     int32_t rc = g_orig_voreg(handle, start, addrs, num, attr);
@@ -1923,6 +1925,19 @@ static void *overlay_thread(void *arg) {
         int cur = st.currentBuffer;
         if (cur >= 0 && cur < g_buffer_count && g_buffers[cur]) {
             g_shown_buf = g_buffers[cur];
+            if (flips % 30 == 0) { // about once a second, before anything of ours is drawn on the frame
+                // Words spread over the buffer: whatever the tiling, black is black. Alpha sits in the top bits.
+                const volatile uint32_t *px = (const volatile uint32_t *)g_buffers[cur];
+                const size_t words = (size_t)g_attr.pixelPitch * g_attr.height;
+                const int ten = g_attr.format == (int32_t)0x88000000 || g_attr.format == (int32_t)0x88740000;
+                int dark = 0;
+                for (size_t i = 0; words && i < 2048; i++) {
+                    const uint32_t p = px[i * (words / 2048)];
+                    dark += ten ? ((p >> 20) & 1023) < 24 && ((p >> 10) & 1023) < 24 && (p & 1023) < 24
+                                : ((p >> 16) & 255) < 8 && ((p >> 8) & 255) < 8 && (p & 255) < 8;
+                }
+                g_screen_black = dark > 1980; // 97%
+            }
             // Speed and air HUD first: it sits in the top rows, which the scan-out reaches ~1 ms after the flip. Drawn after the
             // tags, chat and video export it missed that scan on some frames (flicker, user test of 2026-11-12).
             draw_hud(g_buffers[cur]);

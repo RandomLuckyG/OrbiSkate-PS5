@@ -21,8 +21,8 @@ static void fill_news_post(uint64_t *post) {
         const char *text;
     } fields[] = {
         {6, "orbiskate-offline"},
-        {8, "OrbiSkate by interverti and Ex\nPorted by RandomLuckyG"},
-        {5, "OrbiSkate plays skate. without the EA servers, so there is no live news feed.\n\nEverything else still "
+        {8, "OrbiSkate-PS5, from OrbiSkate by interverti and Ex\nPorted by RandomLuckyG"},
+        {5, "OrbiSkate-PS5 plays skate. without the EA servers, so there is no live news feed.\n\nEverything else still "
             "works: skate San Van, and your skater, outfits and progress are saved on this console."},
         {11, "UI/Textures/Features/News/img_NewsSystem_Fallback_1920"},
         {9, "UI/Textures/Features/News/img_NewsSystem_Fallback_1920"},

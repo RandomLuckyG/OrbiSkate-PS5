@@ -49,10 +49,10 @@ attr_public uint32_t g_pluginVersion = RS_VERSION_HEX;
 // back to the public icon when the server could not start, so a toast always carries an icon URL.
 static void notify_loaded(void) {
     logo_start();
-    rs_notify("OrbiSkate " RS_VERSION "\nMade by interverti and Ex\nPorted by RandomLuckyG");
+    rs_notify("OrbiSkate-PS5 " RS_VERSION "\nMade by interverti and Ex\nPorted by RandomLuckyG");
     char combo[48], text[96];
     overlay_pad_combo_name(combo, sizeof(combo));
-    snprintf(text, sizeof(text), "%s to open the OrbiSkate menu", combo);
+    snprintf(text, sizeof(text), "%s to open the OrbiSkate-PS5 menu", combo);
     rs_notify(text);
 }
 

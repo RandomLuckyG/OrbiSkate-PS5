@@ -61,3 +61,5 @@ int overlay_pad_bind_set(int id, uint32_t mask);
 int overlay_pad_bind_held(int id);    // any thread
 int overlay_pad_bind_pressed(int id); // 1 once per press; one consumer per id
 void overlay_pad_mask_name(uint32_t mask, char *out, size_t size); // "L1 + CIRCLE", "Not set" for 0
+// 1 while the frame on screen is black (sampled once a second by the flip thread).
+int overlay_screen_black(void);

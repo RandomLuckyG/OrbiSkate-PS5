@@ -1,4 +1,4 @@
-# OrbiSkate on PS5
+# OrbiSkate-PS5
 
 A fork of [interverti/orbiskate](https://git.lbxmb.fr/interverti/orbiskate) (from `v0.2.0` / `d6cc841`,
 **GPL-3.0-or-later**) that runs the plugin with the **PS4** game `skate.` (`CUSA37423`, update `1.29`) on a **PS5**,

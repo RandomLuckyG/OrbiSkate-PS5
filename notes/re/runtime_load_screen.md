@@ -193,7 +193,7 @@ Candidate hook "the player is fully in game" (one-shot UI init, e.g. ImGui). Sta
 ## Custom maps on PS5: the screen stays up (2026-12-28)
 
 Console (PS5 13.60, 1.29): a custom map (CS2 Mirage, bedroom) reaches client state 13 and its loading screen stays.
-`load_screen_tick` (`features/assets/load_screen_probe.c`) keeps the screen object from the row finder hook and, 150 s into
+`load_screen_tick` (`features/assets/load_screen_probe.c`) keeps the screen object from the row finder hook and, 90 s into
 state 13 on a custom map, calls primary slot `+0x28` (`0x7a28200`, `exit(this, 0xaa041e8a, 0)`) after checking the
 object's vtable, the slot and `load_screen_exit`'s bytes; the screen closes (log and screen). The view then stays black
 until the time of day changes (seen with changes made from the menu), so the plugin changes it twice after closing the

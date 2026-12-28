@@ -1,6 +1,6 @@
-<img src="assets/orbiskate_banner.png" alt="OrbiSkate" width="100%">
+<img src="assets/orbiskate_banner.png" alt="OrbiSkate-PS5" width="100%">
 
-# OrbiSkate for PS5
+# OrbiSkate-PS5
 
 Play `skate.` offline on a PS5, with mods and custom maps.
 
@@ -38,6 +38,10 @@ GoldHEN.
 2. Enable them, then press **APPLY + RELOAD**.
 3. The mods are merged while the game runs, then the game restarts by itself with them. This can take a few minutes.
 4. Travel to your map from the menu.
+
+> [!WARNING]
+> **Restart the game before travelling from one custom map to another.** Going straight from one to the next has hung on
+> the loading screen. A notification tells you when a map did not load.
 
 > [!IMPORTANT]
 > **A custom map takes a few minutes to appear.** The loading screen may stay, or it may disappear and leave a **black

@@ -3391,7 +3391,7 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
     ImGui::SetNextWindowSize(io.DisplaySize);
     if (just_opened)
         ImGui::SetNextWindowFocus();
-    const bool began = ImGui::Begin("OrbiSkate###orbiskate-menu", nullptr,
+    const bool began = ImGui::Begin("OrbiSkate-PS5###orbiskate-menu", nullptr,
                                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
     if (began) {

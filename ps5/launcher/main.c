@@ -74,7 +74,7 @@ void progress(int percent) {
     char bar[11] = "----------", text[120];
     for (int i = 0; i < percent / 10 && i < 10; i++)
         bar[i] = '#';
-    snprintf(text, sizeof(text), "OrbiSkate loading [%s] %d%%\nThe game is paused, this is normal.", bar, percent);
+    snprintf(text, sizeof(text), "OrbiSkate-PS5 loading [%s] %d%%\nThe game is paused, this is normal.", bar, percent);
     notify(text);
 }
 
@@ -323,8 +323,8 @@ int main(void) {
     char name[32];
     // A game that is already running cannot be loaded into: its data is mounted. Wait for the next launch.
     pid_t done = find_game(name);
-    notify(done ? "OrbiSkate ready. Close skate. and start it again.\nPorted by RandomLuckyG"
-                : "OrbiSkate ready. Start skate.\nPorted by RandomLuckyG");
+    notify(done ? "OrbiSkate-PS5 ready. Close skate. and start it again.\nPorted by RandomLuckyG"
+                : "OrbiSkate-PS5 ready. Start skate.\nPorted by RandomLuckyG");
     for (;;) {
         quit_if_replaced();
         const pid_t pid = find_game(name);

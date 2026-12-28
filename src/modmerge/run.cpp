@@ -256,7 +256,7 @@ void bar(char *out, std::size_t n, const char *step) {
     const int percent = g_percent.load();
     char cells[11] = "----------";
     for (int i = 0; i < percent / 10 && i < 10; ++i) cells[i] = '#';
-    std::snprintf(out, n, "OrbiSkate %d%% [%s]\n%.70s", percent, cells, step);
+    std::snprintf(out, n, "OrbiSkate-PS5 %d%% [%s]\n%.70s", percent, cells, step);
 }
 
 void notify(const char *text) {
@@ -401,7 +401,7 @@ void run() {
                 write_text(stamp_file, ready);
                 mm::remove_tree(next);
                 rs_log("OrbiSkate: modmerge: the patch merged in game is in place (%s)", stamp.c_str());
-                notify("OrbiSkate\nMods ready, the game starts");
+                notify("OrbiSkate-PS5\nMods ready, the game starts");
                 return;
             }
         }
@@ -439,7 +439,7 @@ void run() {
         const unsigned long ms = (sceKernelGetProcessTime() - start) / 1000;
         rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch", ms);
         char text[128];
-        std::snprintf(text, sizeof text, "OrbiSkate 100%% [##########]\n%s in %lu s, the game starts",
+        std::snprintf(text, sizeof text, "OrbiSkate-PS5 100%% [##########]\n%s in %lu s, the game starts",
                       changed ? "Mods merged" : "Nothing to merge", (ms + 999) / 1000);
         notify(text);
     } catch (const std::exception &e) {
