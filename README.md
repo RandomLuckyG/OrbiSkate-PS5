@@ -28,6 +28,8 @@ GoldHEN.
 
 ## How to use
 
+**Download `orbiskate-ps5.elf` from the [latest release](https://github.com/RandomLuckyG/OrbiSkate-PS5/releases/latest).**
+
 1. Send `orbiskate-ps5.elf` to the ELF loader, once after each console boot. A notification says it is ready.
 2. Start the game. The plugin loads by itself every time the game starts.
 3. Press **L3 + R3** in the game to open the menu.
