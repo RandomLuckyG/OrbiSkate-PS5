@@ -24,7 +24,6 @@ GoldHEN.
 
 - A PS5 on firmware **13.60** (the only one tested) with `kstuff` and an ELF loader (`elfldr`, port 9021).
 - Your own copy of `skate.` **CUSA37423**, update **1.29**.
-- The console **disconnected from PSN**. The plugin does not contact EA or PSN servers.
 
 ## How to use
 

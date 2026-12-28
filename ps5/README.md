@@ -17,7 +17,6 @@ maps, merging mods in the running game, the mods catalog fixes and the download 
 
 - A PS5 on firmware 13.60 (the only one tested) with `kstuff` and an ELF loader (`elfldr`, port 9021).
 - Your own `skate.` `CUSA37423` with update 1.29.
-- The console disconnected from PSN. The plugin does not contact EA or PSN servers.
 
 ## Use
 
