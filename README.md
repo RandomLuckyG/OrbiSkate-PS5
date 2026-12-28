@@ -9,7 +9,7 @@ Play `skate.` offline on a PS5, with mods and custom maps.
 [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate). The plugin runs with the PS4 version of the game, without
 GoldHEN.
 
-> This is an experimental fan project, not affiliated with Electronic Arts or Full Circle. Expect crashes.
+> **Work in progress.** This is an experimental fan project, not affiliated with Electronic Arts or Full Circle. Expect crashes.
 
 ![CS2 Mirage running on PS5](docs/screenshots/mirage-2.jpg)
 
