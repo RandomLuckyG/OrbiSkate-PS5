@@ -42,8 +42,11 @@ GoldHEN.
 4. Travel to your map from the menu.
 
 > [!WARNING]
-> **Restart the game before travelling from one custom map to another.** Going straight from one to the next has hung on
-> the loading screen. A notification tells you when a map did not load.
+> **Going from one custom map to another is unstable** and can leave the game loading forever. Restart the game before
+> travelling to another custom map.
+>
+> **A long load with no new notifications has failed.** If **2/3** does not follow **1/3** within about three minutes, the
+> map is stuck in an endless load: close the game and start it again.
 
 > [!IMPORTANT]
 > **A custom map takes a few minutes to appear.** The loading screen may stay, or it may disappear and leave a **black
