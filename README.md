@@ -23,7 +23,7 @@ GoldHEN.
 ## What this port adds
 
 **PS5 support**
-- A standalone ELF launcher: no GoldHEN needed
+- A standalone ELF launcher: no HEN needed
 - Fixes for a crash while merging mods and for the mod catalog running out of memory
 
 **Custom maps**
@@ -80,7 +80,7 @@ Tested on one console (2026-12-28).
 | Offline play, local saves, in-game menu | ✅ Works |
 | Mods catalog and in-game merge | ✅ Works |
 | Custom maps: CS2 Mirage, brassy-bedroom, Slop Rider (also all three enabled together) | ⚠️ Playable. They take a few minutes to appear; brassy-bedroom sometimes hangs or crashes |
-| Other custom maps | ❌ Not working or not tested |
+| Other custom maps | ❔ Not tested |
 | 60 fps | ❌ Not working |
 | Online play | ❔ Not tested |
 
