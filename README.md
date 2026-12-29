@@ -45,6 +45,10 @@ GoldHEN.
 
 **Download `orbiskate-ps5.elf` from the [latest release](https://github.com/RandomLuckyG/OrbiSkate-PS5/releases/latest).**
 
+> **Firmware 14.23, 14.40 or 14.42:** use `orbiskate-ps5-beta.elf` from
+> [v1.1.0 beta 1](https://github.com/RandomLuckyG/OrbiSkate-PS5/releases/tag/v1.1.0-beta.1), with `kstuff-14xx.elf`.
+> The beta was tested by the author on 13.60 only. **It is not tested on 14.xx**; reports are welcome.
+
 1. Send `orbiskate-ps5.elf` to the ELF loader, once after each console boot. A notification says it is ready.
 2. Start the game. The plugin loads by itself every time the game starts.
 3. Press **L3 + R3** in the game to open the menu.
