@@ -23,7 +23,7 @@ GoldHEN.
 ## What this port adds
 
 **PS5 support**
-- A standalone ELF launcher: no HEN needed
+- A standalone ELF launcher: no GoldHEN needed
 - Fixes for a crash while merging mods and for the mod catalog running out of memory
 
 **Custom maps**
