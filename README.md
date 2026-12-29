@@ -20,6 +20,22 @@ GoldHEN.
 | ![CS2 Mirage](docs/screenshots/mirage-1.jpg) | ![Bedroom](docs/screenshots/bedroom-1.jpg) |
 | ![Bedroom](docs/screenshots/bedroom-2.jpg) | ![Bedroom](docs/screenshots/bedroom-3.jpg) |
 
+## What this port adds
+
+**PS5 support**
+- A standalone ELF launcher: no GoldHEN needed
+- Fixes for a crash while merging mods and for the mod catalog running out of memory
+
+**Custom maps**
+- APPLY + RELOAD: merge in game and restart automatically
+- Progress notifications, black-screen notice and a warning when a map fails to load
+- Stuck loading screens are closed automatically
+
+**Mod catalog**
+- Thumbnails, sorting and category filters
+- Download queue with progress, cancel and delete
+- Interrupted downloads resume where they stopped
+
 ## Requirements
 
 - A PS5 on firmware **13.60** (the only one tested) with `kstuff` and an ELF loader (`elfldr`, port 9021).
