@@ -1533,7 +1533,8 @@ static void draw_map_page(void) {
             for (int i = 0; i < travel_destination_count(); i++) {
                 char id[16];
                 snprintf(id, sizeof(id), "dest%d", i);
-                if (list_row(id, travel_destination_name(i), s_failed == i ? (session_map_guest() ? "host only" : "not queued (hook off)") : travel_destination_id(i), false, true))
+                const bool here = i == session_map_here(); // the map we are on: grey, loading it again is not offered
+                if (list_row(id, travel_destination_name(i), here ? "you are here" : s_failed == i ? (session_map_guest() ? "host only" : "not queued (hook off)") : travel_destination_id(i), false, !here))
                     s_failed = travel_queue_destination(i) ? -1 : i;
             }
         }
@@ -2614,7 +2615,7 @@ static void draw_addons_page(void) {
     end_tabs();
 }
 
-// The launcher's mod manager in game (features/mods/live.h): the mods in /data/OrbiSkate/mods/ in mods.json's order, the
+// The launcher's mod manager in game (features/mods/live.h): the mods in /data/OrbiSkateMods/ in mods.json's order, the
 // catalog it installs from, and the live merge. Disk and network run on the mods' own threads; the page keeps copies.
 // A plugin's page (reskate.menu.page): its widgets as its function last made them, the ones before its first card in a
 // card of the page's title. A toggle switched or a button pressed goes back to the plugin's next run.
@@ -2812,16 +2813,24 @@ static void draw_mods_page(void) {
     if (!jobs && !busy && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) // Triangle, as the footer says
         mods_refresh();
 
+    static bool asked; // the list comes by itself on the first visit: no button to press
+    if (!asked && !jobs && mods_catalog_state() != 2)
+        asked = true, mods_catalog_request();
+
     static const char *const k_tabs[] = {"INSTALLED", "GET MODS", "PLUGINS"};
     const int tab = category_tabs(k_tabs, 3);
     if (tab == 0) {
         begin_card("INSTALLED MODS", "Top of the list wins when two mods change the same file");
         if (row_count <= 0)
-            note(row_count < 0 ? "Reading /data/OrbiSkate/mods/..." : "No mod in /data/OrbiSkate/mods/: get one in GET MODS.");
+            note(row_count < 0 ? "Reading /data/OrbiSkateMods/..." : "No mod in /data/OrbiSkateMods/: get one in GET MODS.");
         for (int i = 0; i < row_count; i++) {
             char id[16];
             snprintf(id, sizeof(id), "##mod-%d", i);
-            snprintf(buf, sizeof(buf), "%s%s%s", rows[i].enabled ? "on" : "off", rows[i].version[0] ? "   v" : "", rows[i].version);
+            char update[32];
+            if (mods_update_version(rows[i].name, rows[i].version, update, sizeof(update)))
+                snprintf(buf, sizeof(buf), "%s   v%s, %s available", rows[i].enabled ? "on" : "off", rows[i].version, update);
+            else
+                snprintf(buf, sizeof(buf), "%s%s%s", rows[i].enabled ? "on" : "off", rows[i].version[0] ? "   v" : "", rows[i].version);
             if (list_row(id, rows[i].name, buf, i == row_sel, true))
                 row_sel = i;
         }
@@ -2841,6 +2850,20 @@ static void draw_mods_page(void) {
                     row_sel++;
                 break;
             }
+            char update[32];
+            if (mods_update_version(m.name, m.version, update, sizeof(update))) {
+                const bool queued = mods_queued(m.name) != 0;
+                if (primary_button(queued ? "IN THE QUEUE###update-mod" : "UPDATE###update-mod", !queued && !busy,
+                                   "Downloads the newer version over this one, then applies the mods."))
+                    mods_install_async(m.name);
+            }
+            const int listed = mods_catalog_state();
+            if (listed != 2 &&
+                primary_button(listed == 1 ? "CHECKING...###check-updates" : "CHECK FOR UPDATES###check-updates",
+                               listed != 1 && !jobs, "Downloads the list of mods (a few MB) and compares versions."))
+                mods_catalog_request();
+            if (jobs && mods_status(buf, sizeof(buf)))
+                note(buf);
             // Two presses, and only on the mod that was armed: a delete cannot be undone.
             static double armed = -10.0;
             static char armed_name[sizeof(m.name)];
@@ -2859,7 +2882,7 @@ static void draw_mods_page(void) {
             }
         }
         end_card();
-        begin_card("APPLY", "Merges the enabled mods into the patch the game loads. Untested on console.");
+        begin_card("APPLY", "Merges the enabled mods into the patch the game loads.");
         const RowButton apply[] = {{"APPLY NOW", !busy, false, "Merge now; the levels loaded after it use the result."},
                                    {"APPLY + RELOAD", !busy, false, "Merge now, then load the current level again."}};
         switch (button_row("##mods-apply", apply, 2)) {
@@ -2871,6 +2894,17 @@ static void draw_mods_page(void) {
         if (message[0])
             note(message);
         end_card();
+        static char left_out[1024];
+        static unsigned left_key = ~0u;
+        char last[200];
+        const unsigned key = mods_serial() + 65536u * (unsigned)mods_message(last, sizeof(last));
+        if (!busy && key != left_key)
+            mods_left_out(left_out, sizeof(left_out)), left_key = key;
+        if (left_out[0]) {
+            begin_card("LEFT OUT", "PC-only data in these mods that the last merge could not take");
+            note(left_out);
+            end_card();
+        }
     }
     if (tab == 1) {
         const int state = mods_catalog_state();
@@ -2936,6 +2970,9 @@ static void draw_mods_page(void) {
             static char last_search[65];
             if (strcmp(last_search, s_mods_search))
                 snprintf(last_search, sizeof(last_search), "%s", s_mods_search), page = 0, catalog_sel = -1;
+            if (primary_button(jobs ? "UPDATING...###refresh-catalog" : "REFRESH###refresh-catalog", !jobs && !busy,
+                               "Downloads the list of mods again. Triangle does the same."))
+                mods_refresh();
             search_row("mods-search", s_mods_search, IME_FOR_MODS_SEARCH, "Search mods");
             if (choice_row("Sort by", "The launcher's orders.", s_catalog_sort, k_sorts, 5)) {
                 qsort(catalog, (size_t)catalog_count, sizeof(ModsPackage), by_catalog_sort);
@@ -2972,7 +3009,7 @@ static void draw_mods_page(void) {
                     note(k.description);
                 const bool queued = mods_queued(k.id) != 0;
                 if (primary_button(queued ? "IN THE QUEUE" : k.installed ? "INSTALL AGAIN" : "INSTALL", !queued && !busy,
-                                   "Downloads it and its dependencies into /data/OrbiSkate/mods/, then enables it."))
+                                   "Downloads it and its dependencies, enables it and applies the mods."))
                     mods_install_async(k.id);
                 // The progress under the pressed button too: the line at the card's top is scrolled away.
                 if (mods_status(progress, sizeof(progress)))
@@ -3192,10 +3229,8 @@ static void draw_settings_page(void) {
     if (tab == 2) {
         begin_card("FRAME RATE", nullptr);
         bool s_60 = fps60_enabled() != 0;
-        if (toggle_row("60 fps (experimental)", "If the console cannot hold it, the game slows down and this turns off.", s_60))
+        if (toggle_row("60 fps", "Saved. Where the console cannot hold it, the game runs slower.", s_60))
             fps60_set_enabled(s_60);
-        if (fps60_gave_up())
-            note("Turned off: the frame rate did not go up.");
         static float s_render_scale = 1.0f;
         static bool s_scale_on;
         if (toggle_row("Lower render scale (session)", "Render below the screen's resolution.", s_scale_on))

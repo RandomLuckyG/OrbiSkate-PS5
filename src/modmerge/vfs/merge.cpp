@@ -281,12 +281,15 @@ struct Made {
 };
 
 // make(k, made) for k in [0, n) on several threads, a window at a time, then use(k, made) in order on this thread. A
-// window holds at most 16 MiB of cost(k) (a bigger item alone), 64 items of a non-zero cost: all of it is in memory at
-// once, and each item takes about three times its size while it is made (read, decoded, tiled).
+// window holds at most 4 MiB of cost(k) (a bigger item alone), 64 items of a non-zero cost: all of it is in memory at
+// once, and each item takes about three times its size while it is made (read, decoded, tiled). 16 MiB windows ran the
+// console's 96 MiB heap and the flexible memory beside it out (2026-12-30). An item that found no memory beside the
+// others is made again alone.
+static bool g_ran_out; // something was left out for lack of memory (ran_out_of_memory)
 // ponytail: a window waits for its slowest item; a queue of results if the cores idle on big textures.
 std::uint64_t g_make_us = 0, g_use_us = 0; // in_order's time making (the window's wall time) and using, merge thread
 template <class Cost, class Make, class Use> void in_order(std::size_t n, Cost cost, Make make, Use use) {
-    constexpr std::uint64_t budget = 16u << 20;
+    constexpr std::uint64_t budget = 4u << 20;
     constexpr std::size_t most = 64;
     for (std::size_t k0 = 0; k0 < n;) {
         std::size_t k1 = k0, busy = 0;
@@ -299,7 +302,17 @@ template <class Cost, class Make, class Use> void in_order(std::size_t n, Cost c
         const auto t0 = mm::micros();
         if (busy) mm::parallel(made.size(), [&](std::size_t i) { make(k0 + i, made[i]); });
         const auto t1 = mm::micros();
-        for (std::size_t i = 0; i < made.size(); ++i) use(k0 + i, made[i]);
+        for (std::size_t i = 0; i < made.size(); ++i) {
+            if (made[i].error == std::bad_alloc().what()) {
+                for (std::size_t j = i; j < made.size(); ++j) made[j] = {}; // the later ones are made again after
+                make(k0 + i, made[i]);
+                if (made[i].error == std::bad_alloc().what()) g_ran_out = true;
+                k1 = k0 + i + 1;
+                made.resize(i + 1);
+            }
+            use(k0 + i, made[i]);
+            made[i] = {}; // what it still holds is not needed beside the next one's writes
+        }
         g_make_us += t1 - t0, g_use_us += mm::micros() - t1;
         k0 = k1;
     }
@@ -1129,8 +1142,22 @@ fb::Sha1 sha1(std::span<const std::byte> bytes) {
     return out;
 }
 
-// A folder's files, a line each (path, size, time), sorted.
+static std::string list_lines(const std::string &dir);
+
+// A folder's files, a line each (path, size, time), sorted. On the console a scan now and then comes back short (two of a
+// mod's TOC files missing, the next boot there again): it is taken once two scans in a row agree.
 static std::string file_lines(const std::string &dir) {
+    auto last = list_lines(dir);
+    for (int i = 0; i < 4; ++i) {
+        auto now = list_lines(dir);
+        if (now == last) break;
+        mm::log("OrbiSkate: modmerge: %s: two scans of its files differ, scanning again", dir.c_str());
+        last = std::move(now);
+    }
+    return last;
+}
+
+static std::string list_lines(const std::string &dir) {
     std::error_code ec;
     std::vector<std::string> lines;
     for (fs::recursive_directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec)) {
@@ -1163,12 +1190,15 @@ std::string stamp(const std::string &mods, const char *version) {
     return sha1_hex(s);
 }
 
+bool ran_out_of_memory() { return g_ran_out; }
+
 bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live,
            const std::string &reuse, const std::string &version) {
     struct Close {
         ~Close() { mm::close_files(); }
     } close; // the merge's files, open since its reads and writes
     g_last = {mm::micros(), g_make_us, g_use_us, mm::io_times()};
+    g_ran_out = false;
     Layout game = read_layout(data + "/layout.toc");
     const Layout mounted = live.empty() ? Layout{} : read_layout(live + "/layout.toc");
     const Store base{data + "/Gen4b", &game, nullptr};
@@ -2767,6 +2797,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             throw;
         } catch (const std::exception &e) {
             mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: %.160s, left out", mod.name.c_str(), rel.c_str(), e.what());
+            if (dynamic_cast<const std::bad_alloc *>(&e)) g_ran_out = true;
         }
     }
     if (!game_edits.empty())
@@ -2814,6 +2845,14 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             const auto from = t.region.files.begin();
             std::vector<fb::BundleFileInfo> E(from + at, from + at + ne), R(from + at + ne, from + at + ne + nr),
                 C(from + at + ne + nr, t.region.files.end());
+
+            // Room for what the mods add, once and exactly. Grown by push_back, the largest bundle's 60,000 EBX doubled
+            // (15 MB at once) and ran the console out of memory after the file was listed and before the manifest was,
+            // which failed the whole merge (2026-12-30).
+            const auto more_ebx = t.added_ebx.size() + (donors.contains(rel) ? t.borrow.size() : 0);
+            t.manifest.ebx.reserve(ne + more_ebx), E.reserve(ne + more_ebx);
+            t.manifest.resources.reserve(nr + t.added_resources.size()), R.reserve(nr + t.added_resources.size());
+            t.manifest.chunks.reserve(t.manifest.chunks.size() + t.added_chunks.size()), C.reserve(C.size() + t.added_chunks.size());
 
             for (const auto &[ebx_name, p] : t.added_ebx) {
                 try {
@@ -3038,12 +3077,14 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             if (!done) continue;
             t.region.files.resize(at);
             for (const auto *kind : {&E, &R, &C}) t.region.files.insert(t.region.files.end(), kind->begin(), kind->end());
-            const auto manifest = fb::write_binary_bundle(t.manifest);
+            auto manifest = fb::write_binary_bundle(t.manifest);
+            // Freed before the read back: the largest bundle's three copies at once did not fit the console's memory.
+            t.manifest = {};
             check_files(t.region, fb::read_binary_bundle(manifest));
             if (t.region.inlineManifest.empty())
                 t.region.files[0] = archive_for(t.region.files[0].location.installChunk, manifest.size()).put(manifest);
             else
-                t.region.inlineManifest = manifest;
+                t.region.inlineManifest = std::move(manifest);
             set_region(toc, t.index, fb::write_bundle_region(t.region.files, t.region.inlineManifest));
             touched.insert(rel);
         }
@@ -3087,6 +3128,16 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             "%zu textures converted, %zu TOC chunks, in %zu superbundles", merged_ebx, new_ebx, borrowed_ebx, new_resources,
             new_chunks, textures, toc_added, touched.size());
     if (touched.empty()) return false;
+    {   // for the menu (mods_left_out)
+        std::size_t unread = 0;
+        for (const auto &[type, n] : left_types) unread += n;
+        const auto text = unread ? std::to_string(unread) + " resources the PS4 game cannot read\n" : std::string();
+        try {
+            write_file(out + "/report.txt", {reinterpret_cast<const std::byte *>(text.data()), text.size()});
+        } catch (const std::exception &e) {
+            mm::log("OrbiSkate: modmerge: report.txt: %.160s", e.what());
+        }
+    }
     mm::progress("the patch");
 
     // Read back what is written: every changed TOC must read and check, its bundles in the same order.

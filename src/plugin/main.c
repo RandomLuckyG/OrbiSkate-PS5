@@ -17,6 +17,7 @@
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
 #include "features/assets/game_textures.h"
+#include <time.h>
 #include "features/assets/morph_pool.h"
 #include "features/mods/probe.h"
 #include "features/mods/layer.h"
@@ -45,18 +46,47 @@ attr_public const char *g_pluginDesc = "OrbiSkate";
 attr_public const char *g_pluginAuth = "OrbiSkate contributors";
 attr_public uint32_t g_pluginVersion = RS_VERSION_HEX;
 
+// Whether this boot is the restart made for a map switch: goto.txt (features/progression/travel.c), still fresh.
+static int restarted_for_a_map(void) {
+    FILE *f = fopen("/data/OrbiSkate/goto.txt", "r");
+    long at = 0;
+    const int got = f && fscanf(f, "%ld", &at) == 1;
+    if (f)
+        fclose(f);
+    return got && (long)time(NULL) - at < 300;
+}
+
+// The one toast of a start, when the mods are in (the merge calls it, src/modmerge/run.cpp). None after a map switch.
+void rs_notify_ready(unsigned mods) {
+    if (restarted_for_a_map())
+        return;
+    char combo[48], loaded[32] = "", text[200];
+    overlay_pad_combo_name(combo, sizeof(combo));
+    if (mods)
+        snprintf(loaded, sizeof(loaded), "%u mod%s loaded. ", mods, mods == 1 ? "" : "s");
+    snprintf(text, sizeof(text), "OrbiSkate-PS5 " RS_VERSION " ready\n%s%s opens the menu\nBy interverti and Ex, ported by RandomLuckyG",
+             loaded, combo);
+    rs_notify(text);
+}
+
 // The icon server (plugin/logo.c) has to be up before the first toast: ShellUI fetches the icon itself. rs_notify falls
 // back to the public icon when the server could not start, so a toast always carries an icon URL.
 static void notify_loaded(void) {
     logo_start();
-    rs_notify("OrbiSkate-PS5 " RS_VERSION "\nMade by interverti and Ex\nPorted by RandomLuckyG");
-    char combo[48], text[96];
-    overlay_pad_combo_name(combo, sizeof(combo));
-    snprintf(text, sizeof(text), "%s to open the OrbiSkate-PS5 menu", combo);
-    rs_notify(text);
+    if (!cfg_enabled("mods_layer"))
+        rs_notify_ready(0); // else after the merge
 }
 
 static volatile int g_plugin_inited = 0;
+
+// The console refuses files nine folders under /data: the mods moved one level up, from OrbiSkate/mods (2026-12-30).
+static void move_mods_folder(void) {
+    OrbisKernelStat st;
+    if (sceKernelStat("/data/OrbiSkate/mods", &st) != 0 || sceKernelStat("/data/OrbiSkateMods", &st) == 0)
+        return;
+    const int rc = sceKernelRename("/data/OrbiSkate/mods", "/data/OrbiSkateMods");
+    rs_log("OrbiSkate: mods folder moved to /data/OrbiSkateMods: 0x%x", rc);
+}
 
 static int32_t do_plugin_init(void) {
     if (__sync_lock_test_and_set(&g_plugin_inited, 1))
@@ -153,6 +183,7 @@ static int32_t do_plugin_init(void) {
     hook_music_ui();            // music_ui
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
     hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
+    move_mods_folder(); // before anything reads the mods
     hook_mods_layer_prefix();   // Patch layer in /mods/patch/ (mods_layer)
     hook_io_profile();          // observe-only: what each level load reads, game package vs /data (io_profile)
     hook_morph_pool();          // morph_pool: before the engine init builds the DingoMorph heaps
@@ -175,7 +206,7 @@ static int32_t do_plugin_init(void) {
     rs_log("OrbiSkate: backend_services = 0x%lx", (unsigned long)backend_services);
 
     // Reached only if the module was found, the signature matched and the read worked.
-    notify_loaded(); // starts the icon server first, then queues the two toasts
+    notify_loaded(); // starts the icon server; the toast waits for the mods
 
     return 0;
 }

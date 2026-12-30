@@ -24,12 +24,14 @@ GoldHEN.
 
 **PS5 support**
 - A standalone ELF launcher: no HEN needed
-- Fixes for a crash while merging mods and for the mod catalog running out of memory
+- 60 fps, on by default (switch it in the menu)
+- Fixes for crashes and running out of memory while merging mods and in the mod catalog
 
 **Custom maps**
 - APPLY + RELOAD: merge in game and restart automatically
-- Progress notifications, black-screen notice and a warning when a map fails to load
-- Stuck loading screens are closed automatically
+- Much shorter wait for the picture (brassy-bedroom: from 75 s to 16 s)
+- Leaving a custom map restarts the game and takes you to the place you picked
+- The map you are in is greyed out in the menu
 
 **Mod catalog**
 - Thumbnails, sorting and category filters
@@ -58,22 +60,17 @@ GoldHEN.
 3. The mods are merged while the game runs, then the game restarts by itself with them. This can take a few minutes.
 4. Travel to your map from the menu.
 
-> [!WARNING]
-> **Going from one custom map to another is unstable** and can leave the game loading forever. Restart the game before
-> travelling to another custom map.
+> [!NOTE]
+> **Leaving a custom map restarts the game.** Pick the next place as usual: the game closes, starts again, loads San
+> Van and then travels there by itself. Without the restart this hangs on PS5; it is a workaround until that is fixed.
 >
-> **A long load with no new notifications has failed.** If **2/3** does not follow **1/3** within about three minutes, the
-> map is stuck in an endless load: close the game and start it again.
+> **If a loading screen stays for more than a few minutes**, close the game and start it again.
 
-> [!IMPORTANT]
-> **A custom map takes a few minutes to appear.** The loading screen may stay, or it may disappear and leave a **black
-> screen**. This is expected: wait, and do not close the game. The plugin also changes the time of day by itself, so the
-> sky may switch once you are in. If the screen is still black after 3 minutes, open the menu (**L3 + R3**) and change
-> the time of day twice.
+Mods are kept in `/data/OrbiSkateMods`. A folder from an earlier beta (`/data/OrbiSkate/mods`) is moved there by itself.
 
 ## Status
 
-Tested on one console (2026-12-28).
+Tested on one console, firmware 13.60 (2026-12-30).
 
 **Only maps of about 150 MB have been tried. Larger maps are untested** and may take much longer, hang or crash.
 
@@ -81,10 +78,12 @@ Tested on one console (2026-12-28).
 |---|---|
 | Offline play, local saves, in-game menu | ✅ Works |
 | Mods catalog and in-game merge | ✅ Works |
-| Custom maps: CS2 Mirage, brassy-bedroom, Slop Rider (also all three enabled together) | ⚠️ Playable. They take a few minutes to appear; brassy-bedroom sometimes hangs or crashes |
+| Clothing mods: Nike Pack | ✅ Works |
+| Emote mods | ❌ Not working yet |
+| Custom maps: CS2 Mirage, brassy-bedroom, Slop Rider (also all three enabled together) | ⚠️ Playable; sometimes crash |
 | Other custom maps | ❔ Not tested |
-| 60 fps | ❌ Not working |
-| Online play | ❔ Not tested |
+| 60 fps, offline | ✅ Works, with occasional stutters |
+| Online play (and 60 fps in it) | ❔ Not tested |
 
 ## Build
 

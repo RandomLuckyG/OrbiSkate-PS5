@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods (notes/re/mods_layout_mount.md, notes/re/mods_layer_prefix.md, notes/re/mods_vfs_mounts.md): the game stacks a
 // Patch layer (kind 2, as ReSkate does on PC) over Data when its layout.toc exists. The Patch prefix is moved from the
-// read-only /native_data/Patch/ to /mods/patch/, a VFS mount of /data/OrbiSkate/mods made by the plugin. If the mount
-// fails (or there is no /data/OrbiSkate/mods/patch/layout.toc), the prefix stays stock and the game runs without mods.
+// read-only /native_data/Patch/ to /mods/patch/, a VFS mount of /data/OrbiSkateMods made by the plugin. If the mount
+// fails (or there is no /data/OrbiSkateMods/patch/layout.toc), the prefix stays stock and the game runs without mods.
 // An LCU layer (kind 3, /LCU/layout.toc) is never used: it hides the local skater.
 
 #include "core/common.h"
@@ -42,7 +42,7 @@ void hook_mods_layer_trace(void) {
 // (sub_7C89550) still gives it kind 2: the second path element is "patch" (case-insensitive). Only replaces the exact
 // stock string; the old heap buffer is leaked (a few bytes, once per set).
 #define PATCH_STOCK "/native_data/Patch/"
-#define MODS_ROOT "/data/OrbiSkate/mods"
+#define MODS_ROOT "/data/OrbiSkateMods"
 #define PATCH_MOUNTED "/mods/patch/" // VFS /mods = MODS_ROOT: classify sees "patch" as the 2nd element, kind 2
 
 // Mounts MODS_ROOT as the VFS root /mods (notes/re/mods_vfs_mounts.md), as rs_vfs_mount_download0_dir does for

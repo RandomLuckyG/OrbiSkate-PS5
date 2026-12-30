@@ -86,7 +86,9 @@ bool unmap_big(void *p) {
 // Overflow arenas, mapped when the heap is full and given back by mm_heap_trim once empty: a big custom map peaked past
 // the 96 MiB with what the other mods' merge left in use (Skate3Improved, std::bad_alloc, 2026-11-23), and the game
 // needs that flexible memory back in a level. Each counts its live blocks, so trim knows it is empty.
-constexpr size_t kExtraSize = 64u << 20, kExtraSlots = 2;
+// Small steps: with five mods merged only 46 MiB of flexible memory were left, so one 64 MiB arena was never mapped and
+// the whole merge failed (std::bad_alloc, 2026-12-30).
+constexpr size_t kExtraSize = 16u << 20, kExtraSlots = 8;
 struct Extra {
     char *base;
     void *msp;
@@ -240,6 +242,7 @@ extern "C" bool mm_heap_stats(unsigned long long out[4]) {
 
 void *operator new(size_t n) {
     if (void *p = allocate(n)) return p;
+    rs_log("OrbiSkate: modmerge: allocation of %zu bytes failed", n); // which one runs the merge out
     throw std::bad_alloc();
 }
 void *operator new[](size_t n) { return ::operator new(n); }

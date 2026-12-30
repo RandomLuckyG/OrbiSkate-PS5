@@ -1,3 +1,4 @@
+
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The mod merge on PS4, a reduced port of ReSkate Engine/Vfs/mod_merge*.cpp. Only EBX edits of assets the PS4 game
 // already has come across, with the textures, meshes, Lua and chunks the plugin converts; other PC resources are left
@@ -16,6 +17,9 @@ namespace mm::vfs {
 namespace fb = dingosdk::frostbite;
 
 [[nodiscard]] fb::Sha1 sha1(std::span<const std::byte> bytes);
+
+// Whether the last merge() left a custom map out because its heap ran out.
+bool ran_out_of_memory();
 
 // `data` is the game's Data folder (layout.toc, Gen4b/), `mods` the folder holding mods.json and the mods, `out` an
 // empty folder the patch is written to (layout.toc, Gen4b/...). Returns false when no mod changes anything, with

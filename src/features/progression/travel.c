@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/assets/game_textures.h"
+#include "features/overlay/overlay.h"
+#include "plugin/notify.h"
+#include <time.h>
 
 // local_travel=1: ReSkate Extension/Travel/local_location_travel.cpp. Offline the location owner's catalogs (ferries,
 // stadium door) stay empty and a travel goes to matchmaking. The client tick publishes the game's own destinations and
@@ -51,7 +55,7 @@ static const struct {
 // reskate-levels.json, which the mod merge writes to its patch (src/modmerge/vfs/levels.h). Read by the first client
 // tick, after the merge; g_custom_count is set last, so a menu only sees whole rows.
 // ponytail: 32 of the 256 maps a merge may list, raise RS_CUSTOM_MAX if mods ship more.
-#define RS_CUSTOM_LEVELS "/data/OrbiSkate/mods/patch/levels.txt"
+#define RS_CUSTOM_LEVELS "/data/OrbiSkateMods/patch/levels.txt"
 #define RS_CUSTOM_MAX 32
 static struct {
     char id[65], asset[256], name[97], start[97], mod[128]; // mod: its folder, empty in a levels.txt before 2026-11-24
@@ -375,6 +379,64 @@ static uint64_t record(uint64_t model, uint64_t type, const char *id) {
     return h ? h : g_create(model, type, name_hash(id), 0, 0, 2);
 }
 
+// WORKAROUND (map_restart): leaving a custom map hangs on this console (three render items of the map are never
+// removed, notes/re/runtime_client_tick.md), while the first load of a boot works. So leaving one restarts the game:
+// the destination is kept in a file, the launcher restarts on its flag, and the next boot travels there from San Van.
+#define RS_GOTO "/data/OrbiSkate/goto.txt"
+int travel_level_index(const char *asset);
+int travel_queue_destination(int index);
+
+static int restart_instead(const char *asset) {
+    static int restarting;
+    if (restarting)
+        return 1; // one restart at a time: a second pick is dropped
+    if (!cfg_enabled("map_restart") || !travel_is_custom_map(load_screen_level()))
+        return 0;
+    FILE *f = fopen(RS_GOTO, "w");
+    if (!f)
+        return 0;
+    fprintf(f, "%ld\n%s", (long)time(NULL), asset);
+    fclose(f);
+    if (!(f = fopen("/data/OrbiSkate/restart.flag", "w")))
+        return 0;
+    fclose(f);
+    restarting = 1;
+    overlay_menu_close(); // nothing else to pick while the game is going away
+    rs_notify("Restarting skate. to load the map...");
+    rs_log("OrbiSkate: [+%lu ms] travel: leaving a custom map, restarting the game to go to '%s'", elapsed_ms(), asset);
+    return 1;
+}
+
+// The travel a restart left behind: taken once, a few seconds after San Van is up.
+static void travel_after_restart(uint32_t state) {
+    static int done;
+    static uint64_t since;
+    if (done || state != 13 || !ieq(load_screen_level(), RS_BAM_LEVEL))
+        return;
+    if (!since)
+        since = sceKernelGetProcessTime();
+    if (sceKernelGetProcessTime() - since < 8000000)
+        return;
+    done = 1;
+    char when[32] = "", asset[256] = "";
+    FILE *f = fopen(RS_GOTO, "r");
+    if (!f)
+        return;
+    if (!fgets(when, sizeof(when), f) || !fgets(asset, sizeof(asset), f))
+        asset[0] = 0;
+    fclose(f);
+    remove(RS_GOTO);
+    // a restart that was interrupted must not send a later, unrelated boot somewhere
+    if (time(NULL) - (time_t)atol(when) > 300) {
+        rs_log("OrbiSkate: [+%lu ms] travel: the destination kept for a restart is old, ignored", elapsed_ms());
+        return;
+    }
+    const int i = travel_level_index(asset);
+    rs_log("OrbiSkate: [+%lu ms] travel: after the restart, on to '%s' (%d)", elapsed_ms(), asset, i);
+    if (i >= 0 && !ieq(asset, RS_BAM_LEVEL))
+        travel_queue_destination(i);
+}
+
 // Client tick: ReSkate update_location_travel. Publishes the catalogs once per owner when the game's are empty, then
 // runs a queued travel. ponytail: no model write lock, as neighborhoods.c.
 void update_travel(uint64_t client) {
@@ -387,12 +449,15 @@ void update_travel(uint64_t client) {
     int pending = g_travel_pending;
     if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0)) {
         const int i = pending - 1;
+        if (restart_instead(destination_asset(i)))
+            return;
         // a custom map's start point (levels.txt, empty when its manifest names several): the registry has none for it
         request_level(client, destination_asset(i), i >= (int)RS_MENU_DEST_COUNT ? g_custom[i - RS_MENU_DEST_COUNT].start : NULL);
         if (g_busy_held)
             g_busy_held = 2;
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
+    travel_after_restart(state);
     if (g_busy_held == 2 && state != 13)
         g_busy_held = 3;
     else if (g_busy_held == 3 && state == 13)

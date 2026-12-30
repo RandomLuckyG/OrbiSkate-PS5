@@ -85,7 +85,7 @@ size_t wcsnrtombs(char *, const wchar_t **, size_t, size_t, mbstate_t *) {
 }
 
 // Directories: Sony's opendir fails with EPERM in the game process (lu dans le log: "filesystem Operation not
-// permitted" on /data/OrbiSkate/mods), while sceKernelOpen(O_DIRECTORY) + sceKernelGetdents work (music.c,
+// permitted" on /data/OrbiSkateMods), while sceKernelOpen(O_DIRECTORY) + sceKernelGetdents work (music.c,
 // park_editor.c). The records are FreeBSD dirents, the layout of the toolchain's struct dirent.
 int sceKernelOpen(const char *path, int flags, int mode);
 int sceKernelGetdents(int fd, char *buf, int size);

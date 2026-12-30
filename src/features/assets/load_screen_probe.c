@@ -33,6 +33,8 @@ static int same_level(const char *a, const char *b) {
 // level being left when the finder runs, which showed the previous map's loading screen.
 static char g_destination[160];
 
+const char *load_screen_level(void) { return g_destination; }
+
 void load_screen_set_destination(const char *lm) {
     snprintf(g_destination, sizeof(g_destination), "%s", lm ? lm : "");
 }
@@ -110,10 +112,11 @@ static void *load_watch(void *arg) {
             continue;
         told = since;
         rs_log("OrbiSkate: custom map: not loaded after %d s", LOAD_STUCK_MS / 1000);
-        rs_notify("OrbiSkate-PS5\nThe map did not load.\nClose the game and start it again.");
     }
     return arg;
 }
+
+static volatile int g_wait_cut; // this arrival's transition wait was shortened (transition_in_hook)
 
 void load_screen_tick(uint32_t client_state) {
     enum { WAIT_LEVEL, CLOSED, CHANGED, DONE };
@@ -123,22 +126,21 @@ void load_screen_tick(uint32_t client_state) {
     if (!travel_is_custom_map(g_destination) || client_state != 13) { // the next arrival does it all again
         if (stage == CHANGED)
             rs_time_of_day_show(chosen); // left between the two changes
-        stage = WAIT_LEVEL, since = 0, black_since = 0, black_told = 0, was_black = 0;
+        stage = WAIT_LEVEL, since = 0, black_since = 0, black_told = 0, was_black = 0, g_wait_cut = 0;
         if (!travel_is_custom_map(g_destination)) {
             started = 0, g_loading_since = 0;
         } else if (!started) {
             started = 1, g_loading_since = elapsed_ms();
             if (!watching)
                 watching = 1, rs_thread_start(load_watch, NULL, 64 * 1024, "rs_mapwatch");
-            rs_notify("OrbiSkate-PS5 1/3\nLoading the map...");
         }
         return;
     }
     started = 0, g_loading_since = 0;
-    if (!since) {
+    if (!since)
         since = elapsed_ms();
-        rs_notify("OrbiSkate-PS5 2/3\nMap loaded. The picture can take a few\nminutes, do not close the game.");
-    }
+    if (g_wait_cut && stage == WAIT_LEVEL)
+        stage = DONE; // the picture comes in a few seconds: nothing to close, no weather flip
     const uint64_t waited = elapsed_ms() - since;
     // A black screen is part of a custom map's load here: say so while it lasts, and say when the picture is back.
     if (overlay_screen_black()) {
@@ -147,17 +149,17 @@ void load_screen_tick(uint32_t client_state) {
         if (elapsed_ms() - black_since >= 3000 && (!black_told || elapsed_ms() - black_told >= 45000)) {
             black_told = elapsed_ms(), was_black = 1;
             rs_log("OrbiSkate: [+%lu ms] custom map: the screen is black", elapsed_ms());
-            rs_notify("OrbiSkate-PS5\nThe black screen is normal, the map is still\nbeing prepared. Do not close the game.");
         }
     } else {
         black_since = 0;
         if (was_black) {
             was_black = 0, black_told = 0;
             rs_log("OrbiSkate: [+%lu ms] custom map: the picture is back", elapsed_ms());
-            rs_notify("OrbiSkate-PS5\nThe map is ready. Have fun!");
+            if (stage == WAIT_LEVEL)
+                stage = DONE; // it came by itself (bedroom, 64 s): nothing to close, no weather flip
         }
     }
-    // The picture of a custom map takes 1.5 to 2 minutes to come (seen on screen, 2026-12-28): the screen stays meanwhile.
+    // Fallback, for a map whose picture does not come through the shortened transition wait.
     if (stage == WAIT_LEVEL && waited >= 90000) {
         close_load_screen();
         stage = CLOSED, since = elapsed_ms();
@@ -172,8 +174,35 @@ void load_screen_tick(uint32_t client_state) {
         rs_time_of_day_show(chosen); // the second change, back to the player's own
         rs_log("OrbiSkate: [+%lu ms] custom map: time of day back to %d", elapsed_ms(), chosen);
         stage = DONE;
-        rs_notify("OrbiSkate-PS5 3/3\nIf the screen is still black, wait a moment\nor change the time of day twice.");
     }
+}
+
+// The UI's TransitionManager brings the picture in once the world has reached the quality its transition asks for (+0x30),
+// or after the asset's timeout in seconds (+0x34). A custom map never reaches it on the PS5: black for the whole timeout
+// (64 s measured, notes/re/runtime_load_screen.md, "custom maps: black until the timeout"). There the wait is cut short.
+typedef void (*transition_in_fn)(void *, uint64_t *, void *, void *);
+static Detour g_transition_in;
+static volatile int g_transition_in_on;
+#define CUSTOM_QUALITY_WAIT_S 3.0f
+
+static void transition_in_hook(void *self, uint64_t *asset_ref, void *caller, void *d) {
+    const uint64_t asset = asset_ref ? *asset_ref & ~4ull : 0;
+    float *timeout = NULL, was = 0;
+    if (asset && readable(asset + 0x30, 8, NULL, NULL)) {
+        const uint32_t level = *(const volatile uint32_t *)(asset + 0x30);
+        timeout = (float *)(asset + 0x34), was = *timeout;
+        const float wait = cfg_enabled("map_wait_1s") ? 1.0f : CUSTOM_QUALITY_WAIT_S; // 1 s: not yet tried
+        const int cut = level && was > wait && cfg_enabled("fast_map_fade") && travel_is_custom_map(g_destination);
+        rs_log("OrbiSkate: [+%lu ms] transition in: world quality %u, timeout %.1f s%s ('%s')", elapsed_ms(), level, (double)was,
+               cut ? ", cut short" : "", g_destination);
+        if (cut)
+            *timeout = wait, g_wait_cut = 1;
+        else
+            timeout = NULL;
+    }
+    ((transition_in_fn)g_transition_in.StubPtr)(self, asset_ref, caller, d);
+    if (timeout)
+        *timeout = was; // the asset is shared with the other maps
 }
 
 static uint64_t find_row_hook(uint64_t self) {
@@ -201,4 +230,7 @@ void load_screen_probe_start(void) {
     static const uint8_t find_row[14] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x8b, 0x47, 0x40};
     install_logging_hook("load_screen_probe", "load_screen_find_row", &g_find_row, (void *)find_row_hook, find_row, sizeof(find_row),
                          &g_find_row_on);
+    static const uint8_t transition[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x28, 0x01, 0x00, 0x00};
+    install_logging_hook("load_screen_probe", "transition_in", &g_transition_in, (void *)transition_in_hook, transition,
+                         sizeof(transition), &g_transition_in_on);
 }

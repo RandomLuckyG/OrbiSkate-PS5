@@ -697,3 +697,197 @@ superbundles are mounted only once the game decides the chunk is available, and 
 FUN_0840b5f0 returns null for those bundles. On PC (Win32 override AlwaysInstalled) ReSkate never meets this.
 Candidates for the decision: libScePlayGo (imported), and the online service type
 `dingo.services.frostbite_assets.data.game.v1.FrostbiteInstallChunk` (string in the eboot). To trace next.
+
+## Custom map exit: stuck in state 5 (PS5, 1.29, 2026-12-29)
+
+Reproduced twice: after a custom map (bedroom) has been shown, a travel (to Mirage, and also to San Vansterdam) goes
+14 -> 5 and stays there; the game keeps flipping and the client tick runs. State 5 "Starting server" stays while
+`launcher->vtable[+0x58]()` is true (above), so the previous local server has not finished. Entity slots read 99 % then
+(bedroom alone reaches 98 %, `world_entity_pages.md`): a lead, not proven. Going through San Vansterdam does not help.
+`client_tick.c` now logs the launcher, its vtable slots and first 0x200 bytes after 20 s in state 5
+(`ADDR_CLIENT_LAUNCHER` 0xd0, the offset read by the handler above).
+
+Black screen of a custom map, measured the same day: state 13, then black for 64-65 s, at 30 and at 59.9 flips alike (a
+timer, not frames), CPU and GPU idle. The picture then comes by itself, before the plugin closes the load screen.
+
+### The stop is never acknowledged (console, 2026-12-29)
+
+- Server destructor callers on a stock travel: close step `0x14e070` (`server = [self+0x7f0]`; asks `server->vt[0x80]`,
+  then `vt[0x58]`, then deletes it and clears the field). Site `server_close_step`. Leaving a custom map it is never called.
+- `vt[0x80]` (`0x5c6bbe0`) needs `+0x111=1`, `+0x114=1`, `[[+0x70]+0x46b4]=0`, `+0x110=0`, `+0x100=0`, `+0x101=0`. The stop
+  request (`0x5c6a930`) sets `+0x101` and `+0x110`; only the server update clears them (image `0x5c6a036`), and only when
+  `0x7890970` answers yes. Site `server_stop_ready`.
+- `0x7890970(set)` answers yes when every node of the tree at `set+0x38` has a non-zero dword at `+0x40`. Log: stock
+  travel 1 at once; into bedroom 0 for a moment then 1; out of bedroom 0 for good (over 4800 asks), several nodes at 0.
+- Not tried to the end at that time: answering yes after 5 s (`exit_wait_skip=1`, off). The console crashed during the
+  first test.
+
+### The two entries that never answer (console, fw 13.60, 2026-12-30)
+
+Addresses in this part are live (runtime) ones from the disassembly, unless a site name is given.
+
+- Two entries of the set stay at `+0x40 = 0` after leaving bedroom:
+  `levels/game/dingolevel_reskate_bedroom2/dingolevel_reskate_bedroom2` and
+  `characters/skateboard/unlicensed/deck/common/generic/graphic/deck_gen_graphic_00001/2022/deck_gen_graphic_00001_ap_cas_main_bundlereftable`.
+- Node layout read on console: hash key at `+0x20`, value at `+0x28` (name pointer), pending at node `+0x3c`, refs at
+  node `+0x40`, flags byte at node `+0x7e` (value `+0x56`). Both stuck entries: refs 0, pending 0, bit 2 (0x4) set.
+- The unload job (`0x7c8dea0`) passes such an entry over (`0x7c8e0bd`, `test al,0x6`).
+- Bit 2 is set at `0x7c8eb55` (counter `obj+0x1b210`++) and cleared, with bit 0 set, at `0x7c8f69b` (counter--). Bit 1
+  is set at `0x7c8ee4f` (counter `+0x1b20c`).
+- Read in the code (same day, later): bit 2 is an async operation in flight. The job picks up to 128 entries, sets
+  bit 2 (`0x7c8eb55`), and starts each with `mgr->vt[0x58](id = node+0x44)` (`0x7c8f1f0..0x7c8f24e`, `mgr =
+  [0xcda5e70]`, image `0xc9a5e70`). The handle goes to node `+0x50`; a null handle finishes at once. Later passes poll
+  `mgr->vt[0x88](handle)` (`0x7c8dbb8`) and skip the entry while it answers no; done, `vt[0x98]` (failed?) is asked
+  and the bits are cleared (`0x7c8d9f3`, `0x7c8db4b`). The first stage is the same with node `+0x48`, `vt[0x48]` and
+  bit 1.
+- In `exit-flags.log` both stuck entries have `+0x48 = 0` and a live handle at `+0x50` (`0x100000000001722` for
+  bedroom). So they wait for an operation that `vt[0x88]` never reports done. What the operation is is not known
+  (unload of the bundle, deduced from the place in the job). Next: run the exit once, read the `op manager` log lines
+  (the three functions), and disassemble `vt[0x58]` and `vt[0x88]`.
+- Tried, both bad: forcing `+0x40 = 1` leaves `Common::destroyLevelData` unfinished (state machine `0x84f60c0`, state 2,
+  handle `+0x690`); skipping that too crashed during the next level load (SIGSEGV, eboot `+0x85f4fc9`). Removed.
+- 60 fps and `fast_map_fade`, on or off, do not change the hang.
+
+### The stuck requests, read in process (console, fw 13.60, 2026-12-30)
+
+Reproduced three times in a row (bedroom, then San Vansterdam). The heap is in direct memory, so the daemon refuses to
+read it; `load_screen_probe.c` reads it from inside the game (`stop:` lines, `test-results/ps5-scratch/exit-req2.log`).
+
+- Functions (image): `mgr->vt[0x58]` start `0x78d4820` (makes a 0x3f0 request for an id, `+0xc6`), `vt[0x88]` done
+  `0x78d5170` (`request+0xb0 == 1`), `vt[0x80]` `0x78d50e0`, lookup `0x78d4ef0`. A handle's top byte is its type; type 1
+  requests are in a hash table at `mgr+0xd8` (buckets), `+0xe0` (count), node `{handle, +8 request, +0x10 next}`.
+- Both stuck entries have a live request with `+0xb0 = 0` (not done), `+0xb4 = 0`, `+0xc4 = 2`; request vtable image
+  `0xbccbe00`. The request holds a chain of stages 0x40 apart (function pairs at `+0x68`, `+0x108`, `+0x148`, `+0x188`,
+  `+0x1c8`, ..., `+0x388`: `0x78e4890` .. `0x78e5070`).
+- Done is stored by the function at live `0x7cd9300` (`xchg [request+0xb0], 1` at `0x7cd94e7`), after it releases the
+  dependents. It is never reached for these two.
+- Stuck pairs seen: the bedroom level bundle every time; the other one is a skateboard deck bundle that differs between
+  runs.
+- Next: which stage does not run. Read the stage wiring in `vt[0x58]` (after `0x7cd4b93`) and the stage functions
+  `0x78e4890` .. `0x78e5070`, then log the counter of each stage in a stuck request.
+
+## Stage trace and experiments (2026-12-30, fw 13.60, console-verified unless marked)
+
+Stages are `std::function` pairs; the second is the invoker, called `(out, &capture)` with `*capture` = the request.
+
+| image | stage |
+|---|---|
+| `0x78e48a0` | first stage |
+| `0x78e4be0` | posts the callback: `0x78c4260(*(request+0xc8), 1, fn)`, `fn[3]` = `0x78e47f0`; `+0xb4 == 1` skips |
+| `0x78e47f0` | the posted callback: `xchg [request+0xd4], 1` |
+| `0x78e4d30` | wait: `cmpxchg [request+0xd4], 1 -> 0` |
+| `0x78e4e80`, `0x78e4ff0` | gate and next, reached only by healthy requests |
+
+In the two stuck requests the callback is never called. The requests are made only at exit.
+
+### The message queue
+
+- `0x78c4260` drains the object's lists and posts through `0x78c40e0` to `0x7905980` (message of `0xa0` bytes: capture
+  at `+0x50`, manager `+0x60`, invoker `+0x68`).
+- `0x7905980` ends in `jmp 0x7905cb0`: a message is processed on the posting thread. `0x7905cb0` steps through stages
+  (word `+8`, count `+4`); stage 3 calls the callback and frees the message.
+- The message keeps pointers to the object's lists: `+0x18` (count `+0x20`) and `+0x38` (count `+0x40`, entries of
+  0x28). They are read again every time processing resumes.
+- A stage that cannot finish at once leaves an entry in a resource's pending list, and processing resumes later from
+  there. Which event should complete the entry of a stuck message is **not known yet**.
+
+### Experiments
+
+| experiment | result |
+|---|---|
+| call the callback for one stuck request only | it finishes, the other stays stuck |
+| call the callback for both (`exit_unload_force`) | exit succeeds, BAM state 13; crash about 36 s later at image `0x7905c.. / live 0x7d06018`, the binary search over the message's `+0x18` list (freed memory) |
+| post an empty callback on the same object from the game thread | crash at once, live `0x8548cbe` (lookup returns null) |
+| the same from the wait stage (job thread) | same crash site: the second flush itself is unsafe, removed |
+| call the callback **and empty the message** (counts `+0x20`, `+0x40` to 0, invoker to a no-op) | being tested |
+
+Hook for finding messages: `0x7905cb0` (20 bytes), message kept when `+0x68` is the callback above.
+
+## The fix and its test (2026-12-30, fw 13.60, console)
+
+**Correction (the screenshots were looked at later):** the fix only gets the client to state 13. The loading card stays
+on screen from the first exit on, and GPU page faults followed when the maps were played by hand. The runs below were
+judged from the log only and do not show a working switch.
+
+`exit_unload_force=1` (off by default): a request still in the wait stage after `OP_WAIT_US` (2 s; 5 s in the first
+run) gets its queued message emptied (counts `+0x20`, `+0x40` = 0, manager `+0x60` = 0, invoker `+0x68` = no-op), then
+the game's own done callback is called. Messages are noted by the hook at `0x7905cb0` (`op_process`). A request with no
+noted message is left alone. The row "being tested" in the table above: it works.
+
+Runs: three rounds Bedroom <-> San Van with 5 s; then, in one game session with 2 s, two rounds San Van -> Bedroom ->
+San Van -> Mirage -> San Van, followed by San Van -> Bedroom -> Mirage -> Bedroom -> Slop Rider (direct custom to
+custom). No crash line and no stuck load in any switch.
+
+Which requests stick: leaving Bedroom, the level bundle (id 6) and a skateboard deck bundle (id 1531); leaving Mirage,
+the deck bundle only; loading a map, sometimes one request (ids 1710, 1719, 1733). So the stall is not specific to
+leaving a custom map, and why a message is never finished is still unknown: the fix works around it.
+
+Switch time, client state 14 (load starts) to 13 (in the map), boot load excluded, waits of 5 s and 2 s together:
+
+| switch | n | average | min | max |
+|---|---|---|---|---|
+| into a custom map | 8 | 10.5 s | 8.8 | 13.0 |
+| out of a custom map | 7 | 9.3 s | 7.5 | 11.2 |
+| custom to custom | 3 | 9.9 s | 9.5 | 10.3 |
+| all | 18 | 9.9 s | 7.5 | 13.0 |
+
+With the 2 s wait alone, leaving Bedroom took 8.0-8.4 s (11.1-11.2 s with 5 s). The times do not include the title card
+shown after state 13.
+
+Open: after entering Slop Rider the game ran about 90 s and then its process was gone, with no crash line in the log
+(closed by hand, or a crash the handler does not catch: not known). Screenshots taken up to a minute after state 13
+still showed the title card and "Loading..."; whether that clears, and whether it did before the fix, is not checked.
+
+### What the stuck messages wait on (2026-12-30, Bedroom -> San Van, read at the moment of the fix)
+
+Both messages (deck bundle and level bundle) are at stage 2, kind 2, with one pending entry each (flags 4) on **the same**
+resource: stage 1, id 0, flags 0x60, backend vtable image `0xbccb450`. That backend's methods only forward to the object
+at its `+0xc8` (e.g. image `0x78bd320`: `(*(this+0xc8))->vt[0x38]`). The class around live `0x7cbd340`-`0x7cbd600`
+parks an entry until `vt[0x40]` answers ready, then resumes it through the completion function `0x7d07260`.
+Which class the object is, and why it does not become ready, is the next read.
+
+The object (live vtable `0xc0acaa8`): `vt[0x40]` (`0x78adb10`) always answers ready; the kind 2 call is `vt[0x38]`
+(`0x78ad800`), which builds a command and hands it to the submit function `0x78ad360`. Submit takes a counter at
+`+0x678`; if somebody else is inside, or the command cannot run yet (dependency masks against the lists), it is appended
+to the waiting list `+0x160..+0x168`; commands in flight are at `+0x118..+0x120`. Reading that the stuck entries are in
+the waiting list with nothing in flight is the next step (not yet shown).
+
+**Read (Bedroom -> San Van, screenshot shows the loading card stuck):** waiting list 0, inside 0, **in flight 22**, at
+both stuck messages. So the waiting-list idea is wrong: the queue's commands were handed over and are not retired. Next:
+find what walks `+0x118..+0x120` to retire them, and why it stops.
+
+### The command pump (2026-12-30, static + console)
+
+- Stuck state on the console: the queue (vtable 0xbcacaa8) holds 15 commands, all with state +9c = 0; 13 wait on no item,
+  2 on one item each (byte +29 = 0).
+- A retire-only call (0x74c76c0) changes nothing: it never removes a state 0 command.
+- 0x74c2430 is the full update: retire, then 0x74c2c30, then vtable[+0x10] (run the next step) on every state 0 command,
+  repeated while something moves. Own lock at +650 and the queue's mutex. Its only call is 0x94a76f6 (the game's update
+  loop, on the global at image 0xc939798). Under test: calling it on the stuck queue (`exit_unload_retire`).
+
+Results (2026-12-30, console, San Van -> bedroom -> San Van, screenshots opened):
+
+- Calling the pump on the stuck queue changes nothing: the exit still hangs on the loading card. The queue stays at the
+  same commands (11 in that run). The game's update pumps a different queue (global image 0xc939798), not this one.
+- 9 commands sit on the step function 0x74ce990, 2 on 0x74c80b0 (those 2 also have one unfinished item each).
+- 0x74ce990 (static): takes the renderer global (image 0xc939788) and returns "wait" (1) while the u16 at
+  +24e51c + 24 * (frame & 1) is not 0, "done" (2) otherwise; frame counter at +24e518. The value is copied at frame end
+  from +24e550, an array of u16 running counts (inc at image 0x74b5863, dec at 0x74b6fde). Reading: it waits until the
+  renderer has no active items of the first kind. Not yet read on the console (the struct is in direct memory; the
+  daemon refuses to read it, so the plugin logs it: "op: renderer frame").
+
+Script rule: run one console test at a time. Two overlapping runs spoiled one test today.
+
+**Confirmed on the console (2026-12-30).** In normal play the waited count is 0. In the hang it stays at 3 for hundreds of
+frames (running counts +24e550: 3 1 0 0 164 0 64130 65535; the last two look like counts that went below zero). So three
+render items of the first kind are never removed, and the exit waits for them.
+
+- Add (image 0x74b5700..0x74b58c1): allocates a 0x28-byte item (+8 handle from the device's vtable +0x28, +10 u16 id,
+  +12 kind, +20 source object), appends it to the list at +1f4488 + n * 0x28018 and increments the count.
+- Remove (around image 0x74b6fde): item +12 picks the count to decrement.
+- Next: find which three items stay (trace add and remove, keep the difference).
+
+## Original levels switch without the hang (2026-12-30, on the console)
+
+San Van (`BAM_LevelRoot`) -> `DingoLevel_SDM/DingoLevel_SDM_INT_001` -> San Van, picked by the user in one game run: client
+state 14 -> 13 both times, no restart. The hang (the render wait count staying above 0) shows only when a custom map is left.

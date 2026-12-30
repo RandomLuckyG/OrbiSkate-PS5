@@ -12,10 +12,14 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <cstring>
+#include <strings.h>
 #include <filesystem>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 extern "C" {
 void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -46,7 +50,7 @@ int scePthreadDetach(void *thread);
 namespace fs = std::filesystem;
 
 namespace {
-constexpr const char *kMods = "/data/OrbiSkate/mods", *kCache = "/data/OrbiSkate/cache";
+constexpr const char *kMods = "/data/OrbiSkateMods", *kCache = "/data/OrbiSkate/cache";
 // The launcher's catalog (Launcher/src/config.h THUNDERSTORE_LISTING_URL): the plain listing, the index one is gzipped.
 constexpr const char *kListing = "https://thunderstore.io/c/reskate/api/v1/package/";
 
@@ -66,6 +70,8 @@ std::atomic_flag g_text = ATOMIC_FLAG_INIT;   // g_message and g_catalog
 std::atomic<int> g_jobs{0}, g_applying{0}, g_reload{0}, g_catalog_state{0};
 std::atomic<int> g_apply_job{0}, g_apply_want{0}; // an apply job exists; what it must do next: 0, 1 apply, 2 + reload
 std::atomic<unsigned> g_listing{0};
+std::atomic<bool> g_fetching{false}; // a catalog job is on its way
+std::atomic<bool> g_force_fetch{false}; // REFRESH: download even when the saved list is recent
 std::atomic<unsigned> g_serial{1}, g_message_serial{0};
 char g_message[200];
 
@@ -103,7 +109,7 @@ std::string fold(std::string s) {
 // Launcher/src/mod_order.cpp valid_name.
 bool valid_name(const std::string &n) {
     // The merge's own folders beside the mods are not mods.
-    if (n.empty() || n.size() > 64 || n[0] == '.' || fold(n) == "patch" || fold(n) == "patch.new" || fold(n) == "gameebx")
+    if (n.empty() || n.size() > 64 || n[0] == '.' || fold(n) == "patch" || fold(n) == "patch.new" || fold(n) == "patch.next" || fold(n) == "gameebx")
         return false;
     for (char c : n)
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '_' ||
@@ -250,18 +256,8 @@ void add_package(const rapidjson::Value &p, std::vector<Package> &out) {
     if (valid_name(k.id) && k.url.rfind("https://thunderstore.io/", 0) == 0) out.push_back(std::move(k));
 }
 
-bool fetch_catalog() {
-    g_catalog_state.store(1);
-    std::error_code ec;
-    fs::create_directories(kCache, ec);
-    const std::string path = std::string(kCache) + "/listing-" + std::to_string(g_listing.fetch_add(1)) + ".json";
-    if (!rs_download_max(kListing, path.c_str(), 64ul << 20)) {
-        char why[64];
-        std::snprintf(why, sizeof why, "%d", rs_download_status());
-        say("Catalog download failed (HTTP %s)", why);
-        g_catalog_state.store(3);
-        return false;
-    }
+// A downloaded listing into g_catalog; false (nothing changed) when it holds no mod.
+bool read_listing(const std::string &path) {
     std::vector<Package> out;
     {
         const auto raw = mm::read_file(path);
@@ -283,21 +279,67 @@ bool fetch_catalog() {
             }
         }
     }
-    sceKernelUnlink(path.c_str());
     std::sort(out.begin(), out.end(), [](const Package &a, const Package &b) { return a.downloads > b.downloads; });
     const auto n = out.size();
+    if (!n) return false;
     {
         SpinLock lock(g_text);
         g_catalog.swap(out);
     }
-    if (!n) {
-        say("The catalog has no mods");
-        g_catalog_state.store(3);
-        return false;
-    }
     g_catalog_state.store(2);
+    g_serial.fetch_add(1); // the menu copies the list again
     rs_log("OrbiSkate: mods: catalog: %zu packages", n);
     return true;
+}
+
+// The last listing is kept on the console: it shows at once, and the new one replaces it when it has arrived.
+bool fetch_catalog() {
+    std::error_code ec;
+    fs::create_directories(kCache, ec);
+    const std::string saved = std::string(kCache) + "/listing.json";
+    const std::string path = std::string(kCache) + "/listing-" + std::to_string(g_listing.fetch_add(1)) + ".json";
+    bool have;
+    {
+        SpinLock lock(g_text);
+        have = !g_catalog.empty();
+    }
+    if (!have) {
+        g_catalog_state.store(1);
+        try {
+            have = fs::is_regular_file(saved, ec) && read_listing(saved);
+        } catch (const std::exception &e) {
+            rs_log("OrbiSkate: mods: saved catalog: %.160s", e.what());
+        }
+    }
+    const std::string stamp = std::string(kCache) + "/listing.time";
+    const long long now = static_cast<long long>(std::time(nullptr));
+    if (!g_force_fetch.exchange(false) && have) {
+        const long long at = std::atoll(read_text(stamp).c_str());
+        if (at > 0 && now >= at && now - at < 6 * 3600) { // recent enough: REFRESH asks for a new one
+            g_catalog_state.store(2);
+            return true;
+        }
+    }
+    bool fresh = false;
+    if (rs_download_max(kListing, path.c_str(), 64ul << 20)) {
+        fresh = read_listing(path);
+        if (fresh) {
+            sceKernelRename(path.c_str(), saved.c_str());
+            const auto text = std::to_string(now);
+            try {
+                mm::write_file(stamp, {reinterpret_cast<const std::byte *>(text.data()), text.size()});
+            } catch (const std::exception &) { // without it the next visit downloads again
+            }
+        }
+        else say("The catalog has no mods");
+    } else {
+        char why[64];
+        std::snprintf(why, sizeof why, "%d", rs_download_status());
+        say(have ? "Catalog not updated (HTTP %s): showing the saved one" : "Catalog download failed (HTTP %s)", why);
+    }
+    sceKernelUnlink(path.c_str()); // nothing left when it was renamed
+    g_catalog_state.store(fresh || have ? 2 : 3);
+    return fresh || have;
 }
 
 // --- icons ----------------------------------------------------------------------------------------------------------
@@ -400,6 +442,18 @@ bool extract(const std::string &zip, const std::string &folder) {
         if (mz_zip_reader_file_stat(&z, i, &st)) unpacked += st.m_uncomp_size;
     }
     stage(2, folder, unpacked);
+    // A package one folder down ("Name/layout.toc") is unpacked at the mod's own root: the console refuses to make files
+    // nine folders under /data (Nike Pack's cas, 2026-12-30), and the wrapper was one of them.
+    std::string wrapper;
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&z); i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&z, i, &st)) continue;
+        std::string n = st.m_filename;
+        std::replace(n.begin(), n.end(), '\\', '/');
+        if (n == "layout.toc") { wrapper.clear(); break; }
+        const auto slash = n.find('/');
+        if (slash != std::string::npos && n.substr(slash + 1) == "layout.toc") wrapper = n.substr(0, slash + 1);
+    }
     for (mz_uint i = 0; ok && i < mz_zip_reader_get_num_files(&z); i++) {
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&z, i, &st)) {
@@ -408,6 +462,7 @@ bool extract(const std::string &zip, const std::string &folder) {
         }
         std::string name = st.m_filename;
         std::replace(name.begin(), name.end(), '\\', '/');
+        if (!wrapper.empty() && name.rfind(wrapper, 0) == 0) name.erase(0, wrapper.size());
         if (name.empty() || name[0] == '/' || name.find("..") != std::string::npos) continue; // zip slip
         const std::string dest = tmp + "/" + name;
         if (mz_zip_reader_is_file_a_directory(&z, i)) {
@@ -419,9 +474,29 @@ bool extract(const std::string &zip, const std::string &folder) {
             continue;
         }
         fs::create_directories(fs::path(dest).parent_path(), ec);
-        Out out{sceKernelOpen(dest.c_str(), 0x1 | 0x200 | 0x400, 0644), {}, 0};
+        int to = sceKernelOpen(dest.c_str(), 0x1 | 0x200 | 0x400, 0644);
+        // Seen on the console: an open refused with EINVAL in the middle of an archive. Again, the folder made again.
+        for (int again = 0; to < 0 && again < 4; ++again) {
+            rs_log("OrbiSkate: mods: %s: open %.200s refused (%d, folder: %s), again", folder.c_str(), name.c_str(), to, ec.message().c_str());
+            usleep(100000);
+            fs::create_directories(fs::path(dest).parent_path(), ec);
+            to = sceKernelOpen(dest.c_str(), 0x1 | 0x200 | 0x400, 0644);
+        }
+        // Still refused (too deep): written at the archive's root and moved down once whole.
+        std::string under;
+        if (to < 0) {
+            under = tmp + "/.w";
+            to = sceKernelOpen(under.c_str(), 0x1 | 0x200 | 0x400, 0644);
+            rs_log("OrbiSkate: mods: %s: as .w at the root: %d", folder.c_str(), to);
+        }
+        Out out{to, {}, 0};
         ok = out.fd >= 0 && mz_zip_reader_extract_to_callback(&z, i, zip_write, &out, 0);
         if (out.fd >= 0) sceKernelClose(out.fd);
+        if (ok && !under.empty()) {
+            const int renamed = sceKernelRename(under.c_str(), dest.c_str());
+            rs_log("OrbiSkate: mods: %s: .w renamed to %.200s: %d", folder.c_str(), name.c_str(), renamed);
+            ok = renamed == 0;
+        }
         const unsigned char *b = out.head;
         if (ok && ((out.got == 4 && (!std::memcmp(b, "\x7f" "ELF", 4) || !std::memcmp(b, "\x4f\x15\x3d\x1d", 4))) ||
                    (out.got >= 2 && b[0] == 'M' && b[1] == 'Z'))) {
@@ -467,11 +542,12 @@ bool install_one(const Package &p) {
     bool ok;
     {
         SpinLock lock(g_files);
+        const bool had = fs::is_directory(std::string(kMods) + "/" + p.id, ec);
         ok = extract(zip, p.id);
-        if (ok) { // enabled, last in the load order when new
+        if (ok) { // enabled, last in the load order when new; an update keeps the player's choice
             auto rows = read_rows();
             for (auto &r : rows)
-                if (fold(r.name) == fold(p.id)) r.enabled = true;
+                if (!had && fold(r.name) == fold(p.id)) r.enabled = true;
             ok = write_rows(rows);
         }
     }
@@ -565,8 +641,18 @@ void *job_main(void *arg) {
     Job *job = static_cast<Job *>(arg);
     mm_heap_init();
     try {
-        if (job->kind == 0) fetch_catalog();
-        else if (job->kind == 1)
+        if (job->kind == 0) {
+            struct Done {
+                ~Done() {
+                    int loading = 1;
+                    g_catalog_state.compare_exchange_strong(loading, 3); // TRY AGAIN, not "Loading" for good
+                    g_fetching.store(false);
+                }
+            } done; // also when the fetch throws
+            fetch_catalog();
+        }
+        else if (job->kind == 1) {
+            bool installed = false;
             for (;;) { // the queue, one mod at a time
                 std::string next;
                 {
@@ -580,12 +666,14 @@ void *job_main(void *arg) {
                     g_queue.erase(g_queue.begin());
                 }
                 try {
-                    install(next);
+                    if (install(next) == 0) installed = true;
                 } catch (const std::exception &e) { // one that fails does not stop the rest
                     say("Mods job failed: %.150s", e.what());
                     g_stage.store(0);
                 }
             }
+            if (installed) mods_request_apply(false);
+        }
         else
             for (;;) {
                 if (const int want = g_apply_want.exchange(0)) {
@@ -697,8 +785,8 @@ extern "C" int mods_message(char *out, unsigned n) {
 extern "C" unsigned mods_serial(void) { return g_serial.load(); }
 
 extern "C" void mods_catalog_request(void) {
-    if (g_catalog_state.load() == 1) return;
-    g_catalog_state.store(1);
+    if (g_fetching.exchange(true)) return;
+    if (g_catalog_state.load() != 2) g_catalog_state.store(1);
     start(new Job{0, {}, false});
 }
 
@@ -730,8 +818,22 @@ extern "C" int mods_catalog_get(int i, ModsPackage *out) {
         out->categories = k.categories;
         id = k.id;
     }
-    std::error_code ec;
-    out->installed = fs::is_directory(std::string(kMods) + "/" + id, ec);
+    // The mods folder, read once per change: asking the disk for each of 6000 entries stalled the menu's frame.
+    static std::vector<std::string> folders; // render thread only
+    static unsigned at = ~0u;
+    if (const unsigned serial = g_serial.load(); serial != at) {
+        folders.clear();
+        std::error_code ec;
+        try {
+            for (const auto &e : fs::directory_iterator(kMods, ec))
+                if (e.is_directory(ec)) folders.push_back(e.path().filename().string());
+            std::sort(folders.begin(), folders.end());
+            at = serial;
+        } catch (const std::exception &e) {
+            rs_log("OrbiSkate: mods: folder: %.160s", e.what());
+        }
+    }
+    out->installed = std::binary_search(folders.begin(), folders.end(), id);
     return 0;
 }
 
@@ -763,6 +865,7 @@ extern "C" void mods_refresh(void) {
         g_icon_failed.clear();
     }
     g_serial.fetch_add(1);
+    g_force_fetch.store(true);
     mods_catalog_request();
 }
 
@@ -777,6 +880,60 @@ extern "C" void mods_cancel(void) {
     if (g_stage.load() != 1) return;
     g_cancelled.store(true);
     rs_download_cancel();
+}
+
+// "1.2.10" is newer than "1.2.9": number by number.
+static bool newer(const char *a, const char *b) {
+    while (*a || *b) {
+        char *ea, *eb;
+        const unsigned long x = std::strtoul(a, &ea, 10), y = std::strtoul(b, &eb, 10);
+        if (x != y) return x > y;
+        a = *ea == '.' ? ea + 1 : "";
+        b = *eb == '.' ? eb + 1 : "";
+    }
+    return false;
+}
+
+extern "C" int mods_update_version(const char *name, const char *have, char *out, unsigned n) {
+    if (!name || !have || !have[0] || g_catalog_state.load() != 2) return 0;
+    SpinLock lock(g_text);
+    for (const auto &k : g_catalog)
+        if (!strcasecmp(k.id.c_str(), name)) { // no copies: this runs for every row of every frame
+            if (!newer(k.version.c_str(), have)) return 0;
+            std::snprintf(out, n, "%s", k.version.c_str());
+            return 1;
+        }
+    return 0;
+}
+
+// What the last merge could not take from the mods: one line per custom map (patch/not_on_ps4/<map>.txt, which a reused
+// map keeps) and one for the rest (patch/report.txt). Reads a few MB: not every frame.
+extern "C" int mods_left_out(char *out, unsigned n) {
+    const std::string patch = std::string(kMods) + "/patch";
+    std::string text;
+    std::error_code ec;
+    out[0] = 0;
+    try {
+    for (const auto &e : fs::directory_iterator(patch + "/not_on_ps4", ec)) {
+        FILE *f = fopen(e.path().string().c_str(), "r");
+        if (!f) continue;
+        unsigned long ebx = 0, res = 0, chunks = 0;
+        char line[512];
+        while (fgets(line, sizeof line, f))
+            line[0] == 'E' ? ++ebx : line[0] == 'r' ? ++res : line[0] == 'c' ? ++chunks : 0;
+        fclose(f);
+        std::string name = e.path().stem().string();
+        if (name.rfind("dingolevel_reskate_", 0) == 0) name.erase(0, 19);
+        char row[200];
+        std::snprintf(row, sizeof row, "%.80s: %lu game files, %lu resources, %lu chunks\n", name.c_str(), ebx, res, chunks);
+        text += row;
+    }
+    text += read_text(patch + "/report.txt");
+    } catch (const std::exception &e) {
+        rs_log("OrbiSkate: mods: left out: %.160s", e.what());
+    }
+    std::snprintf(out, n, "%s", text.c_str());
+    return static_cast<int>(text.size());
 }
 
 extern "C" void mods_install_async(const char *mod_id) {

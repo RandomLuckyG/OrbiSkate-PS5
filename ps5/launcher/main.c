@@ -65,10 +65,11 @@ void notify(const char *text) {
 }
 
 static time_t g_last_toast;
+static int g_quiet; // loading again after a map switch: no toasts
 
 void progress(int percent) {
     const time_t now = time(NULL);
-    if (now - g_last_toast < 3)
+    if (g_quiet || now - g_last_toast < 3)
         return;
     g_last_toast = now;
     char bar[11] = "----------", text[120];
@@ -167,8 +168,7 @@ static int test_gate(pid_t pid) {
         notify("OrbiSkate: could not write the gate.");
         return 1;
     }
-    notify("OrbiSkate: loading. The game pauses for a moment, do not close it.");
-    g_last_toast = time(NULL);
+    g_last_toast = time(NULL); // the progress bar only when loading takes more than a few seconds
     rc = inject_plugin(pid, BOOT_GATE, expected, sizeof(spin));
     if (rc)
         notify("OrbiSkate: loading failed. Close the game.");
@@ -281,12 +281,13 @@ static void start_game(void) {
 }
 
 static void restart_game(pid_t pid) {
-    notify("OrbiSkate: restarting skate. to apply the mods...");
     sleep(5);
     if (close_game(pid))
         notify("OrbiSkate: the game did not close, restart it yourself.");
-    else
+    else {
+        g_quiet = 1;
         start_game();
+    }
 }
 
 static void quit_if_replaced(void) {
@@ -333,6 +334,7 @@ int main(void) {
             done = pid;
             unlink(RESTART_FLAG);
             load_into(pid, name);
+            g_quiet = 0;
         } else if (pid && !access(RESTART_FLAG, F_OK)) {
             unlink(RESTART_FLAG);
             restart_game(pid);

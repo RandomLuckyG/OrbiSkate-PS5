@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host check of the PS4 mod merge (src/modmerge/vfs/merge.cpp) on the console's own files, read over GoldHEN's FTP:
-// /app0/Data from the game's sandbox, the mods from /data/OrbiSkate/mods. `mirror` holds a copy of the mods folder
+// /app0/Data from the game's sandbox, the mods from /data/OrbiSkateMods. `mirror` holds a copy of the mods folder
 // with at least mods.json and the mods' .toc files (directories are walked locally); a file missing there is read from
 // the console. Oodle is ooz's (tools/ooz/libooz.so). The patch written to `out` is then read back: every bundle that
 // points into a patch archive must have its manifest there, each entry's sha1 that of its stored bytes, and each
@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <execinfo.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -40,22 +41,141 @@ namespace ndb = dingosdk::native_db;
 #include <atomic>
 #include <malloc.h>
 #include <new>
-static std::atomic<unsigned long long> g_in_use{0}, g_peak{0};
+static std::atomic<unsigned long long> g_in_use{0}, g_peak{0}, g_all{0}, g_all_peak{0};
+
+// SIM_FLEX=<MiB> (environment): the console's limits, so a merge that would run out there runs out here. The heap is
+// 96 MiB (SIM_HEAP) for blocks under 4 MiB, beyond it 16 MiB arenas; a bigger block is mapped on its own. Arenas and
+// big blocks share SIM_FLEX, the flexible memory the console has left beside the heap (47 MiB, its log 2026-12-30).
+static std::atomic<unsigned long long> g_big{0}, g_refused{0};
+static unsigned long long env_mib(const char *name, unsigned long long otherwise) {
+    const char *v = std::getenv(name);
+    return v ? std::strtoull(v, nullptr, 10) << 20 : otherwise << 20;
+}
+// Where a block goes, as heap.cpp places it: a big one in its own mapping, else in the heap; -1 when neither has room.
+// Big blocks the heap took are listed, so their free is counted there.
+static void *g_big_in_heap[256];
+static std::mutex g_big_lock;
+static int place(std::size_t n) {
+    static const unsigned long long flex = env_mib("SIM_FLEX", 0), heap = env_mib("SIM_HEAP", 96);
+    const bool big_block = n >= (4u << 20);
+    if (!flex) return big_block;
+    const auto arenas = [&](unsigned long long small) { return small > heap ? (small - heap + (16u << 20) - 1) / (16u << 20) * (16u << 20) : 0; };
+    const unsigned long long small = g_in_use, big = g_big;
+    if (big_block && big + n + arenas(small) <= flex) return 1;
+    return arenas(small + n) + big <= flex ? 0 : -1;
+}
+
+// HEAP_PROFILE=1: every live block of 256 KiB or more with where it came from, snapshot at each new peak.
+struct Live {
+    void *p;
+    std::size_t n;
+    void *at[10];
+};
+static Live g_live[4096], g_top[4096];
+static std::mutex g_live_lock;
+static unsigned long long g_top_all = 0, g_top_small = 0;
+static const bool g_profile = std::getenv("HEAP_PROFILE") != nullptr;
+static void track(void *p, std::size_t n) {
+    if (!g_profile || n < (256u << 10)) return;
+    static thread_local bool inside = false;
+    if (inside) return;
+    inside = true;
+    Live l{p, n, {}};
+    backtrace(l.at, 10);
+    const std::lock_guard hold(g_live_lock);
+    for (auto &s : g_live)
+        if (!s.p) {
+            s = l;
+            break;
+        }
+    if (g_all > g_top_all + (1u << 20)) g_top_all = g_all, g_top_small = g_in_use, std::memcpy(g_top, g_live, sizeof g_live);
+    inside = false;
+}
+static void untrack(void *p) {
+    if (!g_profile) return;
+    const std::lock_guard hold(g_live_lock);
+    for (auto &s : g_live)
+        if (s.p == p) {
+            s.p = nullptr;
+            break;
+        }
+}
+static void print_profile() {
+    if (!g_profile) return;
+    Dl_info self{};
+    dladdr(reinterpret_cast<void *>(&print_profile), &self);
+    const auto base = reinterpret_cast<std::uintptr_t>(self.dli_fbase);
+    unsigned long long big = 0;
+    for (const auto &s : g_top) big += s.p ? s.n : 0;
+    std::printf("PROFILE peak %llu KiB, small blocks %llu KiB, of it in blocks of 256 KiB or more %llu KiB\n", g_top_all >> 10,
+                g_top_small >> 10, big >> 10);
+    for (const auto &s : g_top) {
+        if (!s.p) continue;
+        std::printf("BLOCK %zu", s.n);
+        for (void *a : s.at)
+            if (a) std::printf(" %lx", static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(a) - base));
+        std::printf("\n");
+    }
+}
+
+static void count_all(long long by) {
+    const auto now = g_all += by;
+    for (auto peak = g_all_peak.load(); by > 0 && now > peak && !g_all_peak.compare_exchange_weak(peak, now);) {
+    }
+}
 void *operator new(std::size_t n) {
+    // SIM_WATCH=<bytes>: where an allocation within 1% of that size comes from
+    static const std::size_t watch = std::getenv("SIM_WATCH") ? std::strtoull(std::getenv("SIM_WATCH"), nullptr, 10) : 0;
+    if (watch && n > watch - watch / 100 && n < watch + watch / 100) {
+        void *frames[12];
+        const int got = backtrace(frames, 12);
+        std::fprintf(stderr, "WATCH %zu bytes (small %llu KiB, big %llu KiB)\n", n, g_in_use.load() >> 10, g_big.load() >> 10);
+        backtrace_symbols_fd(frames, got, 2);
+    }
+    const int where = place(n);
+    if (where < 0) {
+        ++g_refused;
+        std::printf("SIM allocation of %zu bytes failed (small %llu KiB, big %llu KiB)\n", n, g_in_use.load() >> 10, g_big.load() >> 10);
+        throw std::bad_alloc();
+    }
     void *p = std::malloc(n ? n : 1);
     if (!p) throw std::bad_alloc();
     const auto size = malloc_usable_size(p);
-    if (size < (4u << 20)) {
+    count_all(static_cast<long long>(size));
+    if (where == 0) {
         const auto now = g_in_use += size;
         for (auto peak = g_peak.load(); now > peak && !g_peak.compare_exchange_weak(peak, now);) {
         }
-    }
+        if (size >= (4u << 20)) {
+            const std::lock_guard hold(g_big_lock);
+            for (auto &q : g_big_in_heap)
+                if (!q) {
+                    q = p;
+                    break;
+                }
+        }
+    } else
+        g_big += size;
+    track(p, size);
     return p;
 }
 void *operator new[](std::size_t n) { return ::operator new(n); }
 void operator delete(void *p) noexcept {
     if (!p) return;
-    if (const auto size = malloc_usable_size(p); size < (4u << 20)) g_in_use -= size;
+    const auto size = malloc_usable_size(p);
+    count_all(-static_cast<long long>(size));
+    bool in_heap = size < (4u << 20);
+    if (!in_heap) {
+        const std::lock_guard hold(g_big_lock);
+        for (auto &q : g_big_in_heap)
+            if (q == p) {
+                q = nullptr, in_heap = true;
+                break;
+            }
+    }
+    if (in_heap) g_in_use -= size;
+    else g_big -= size;
+    if (size >= (256u << 10)) untrack(p);
     std::free(p);
 }
 void operator delete[](void *p) noexcept { ::operator delete(p); }
@@ -70,7 +190,7 @@ static std::string g_mirror, g_ftp;
 
 static std::string remote(const std::string &path) {
     if (path.rfind("/app0/", 0) == 0) return g_ftp + "/mnt/sandbox/CUSA37423_000" + path;
-    if (path.rfind(g_mirror, 0) == 0) return g_ftp + "/data/OrbiSkate/mods" + path.substr(g_mirror.size());
+    if (path.rfind(g_mirror, 0) == 0) return g_ftp + "/data/OrbiSkateMods" + path.substr(g_mirror.size());
     return {};
 }
 
@@ -301,7 +421,7 @@ int main(int argc, char **argv) {
     }
     g_mirror = fs::absolute(argv[1]).lexically_normal().string();
     if (!g_mirror.empty() && g_mirror.back() == '/') g_mirror.pop_back();
-    g_ftp = std::string("ftp://") + argv[3] + ":2121";
+    g_ftp = std::string("ftp://") + argv[3] + (std::strchr(argv[3], ':') ? "" : ":2121"); // host or [user:pw@]host:port
     void *lib = dlopen("tools/ooz/libooz.so", RTLD_NOW);
     if (!lib || !(g_ooz = reinterpret_cast<Ooz>(dlsym(lib, "Ooz_Decompress")))) return std::puts("no libooz"), 1;
     fb::set_oodle_decompress(ooz);
@@ -321,9 +441,13 @@ int main(int argc, char **argv) {
         if (!mm::vfs::merge(argc > 4 ? argv[4] : "/app0/Data", g_mirror, argv[2], {}, reuse ? reuse : "", "host"))
             return std::puts("nothing merged"), 0;
         std::printf("merge in %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        print_profile();
+        if (g_refused) std::printf("SIM %llu allocations refused\n", g_refused.load());
+        std::printf("merge heap peak: %llu MiB small blocks, %llu MiB with the big ones\n", g_peak.load() >> 20, g_all_peak.load() >> 20);
         return check(argv[2]) != 0;
     } catch (const std::exception &e) {
         std::printf("merge failed: %s\n", e.what());
+        print_profile();
         return 1;
     }
 }

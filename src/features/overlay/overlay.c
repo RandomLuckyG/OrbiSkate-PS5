@@ -1897,6 +1897,8 @@ static void *overlay_thread(void *arg) {
     uint64_t rate_t0 = sceKernelGetProcessTime();
     uint32_t rate_flips = 0;
     uint64_t last_flip_us = 0, flip_gap_us = 0;
+    uint32_t late_flips = 0; // flips over 20 ms after the one before, and the longest such gap, since the last log line
+    uint64_t late_us = 0;
     for (;;) {
         OrbisKernelEvent ev;
         int32_t n = 0;
@@ -1912,6 +1914,11 @@ static void *overlay_thread(void *arg) {
         // ponytail: the gap is seen from this thread's wake-ups (flip events may come grouped), close enough for a HUD
         if (last_flip_us && now - last_flip_us > flip_gap_us)
             flip_gap_us = now - last_flip_us;
+        if (last_flip_us && now - last_flip_us > 20000) { // 60 fps is 16.7 ms a frame
+            late_flips++;
+            if (now - last_flip_us > late_us)
+                late_us = now - last_flip_us;
+        }
         last_flip_us = now;
         if (now - rate_t0 >= 1000000) { // the game's frame rate: its flips over the last second
             g_flip_rate = (float)(flips - rate_flips) * 1e6f / (float)(now - rate_t0);
@@ -1996,9 +2003,10 @@ static void *overlay_thread(void *arg) {
                 worst_us = dt;
             total_us += dt;
             if (shown++ < 3 || flips % 600 == 0) {
-                rs_log("OrbiSkate: overlay: flip #%u (%.1f fps) current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us, gpu submits %u injected %u", flips,
+                rs_log("OrbiSkate: overlay: flip #%u (%.1f fps) current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us, gpu submits %u injected %u, late %u worst gap %lu us", flips,
                        (double)g_flip_rate, cur, st.numGpuFlipPending, st.numFlipPending, shown, (unsigned long)(total_us / 600), (unsigned long)worst_us, g_submits,
-                       g_injected);
+                       g_injected, late_flips, (unsigned long)late_us);
+                late_flips = 0, late_us = 0;
                 total_us = worst_us = 0;
             }
         }

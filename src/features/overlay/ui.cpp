@@ -203,6 +203,7 @@ extern "C" const char *travel_destination_id(int index);
 extern "C" const char *travel_destination_name(int index);
 extern "C" const char *travel_destination_mod(int index);
 extern "C" int travel_queue_destination(int index);
+extern "C" int session_map_here(void);
 void overlay_menu_close(void);
 void overlay_pad_press_back(void);
 const uint32_t *overlay_page_scene(void); // overlay.c
@@ -691,7 +692,7 @@ static void blit_custom_map(int dest, int x0, int y0, int rows) {
         snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", travel_destination_id(dest));
         if (load_map_png(slot, path))
             g_map_state[slot] = 1;
-        snprintf(path, sizeof(path), "/data/OrbiSkate/mods/%s/icon.png", mod);
+        snprintf(path, sizeof(path), "/data/OrbiSkateMods/%s/icon.png", mod);
         if (!g_map_state[slot] && *mod && load_map_png(slot, path))
             g_map_state[slot] = 1;
     }
@@ -792,9 +793,10 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
                     found = d;
             // not from the paused game (the crash came after travelling with the pause menu up): Circle closes the menu, the trip starts
             // a moment later (rs_ui_travel_tick)
+            const bool here = found >= 0 && found == session_map_here(); // the map we are on: nothing to do
             refused = found < 0;
-            queued_at = refused ? -1 : found;
-            if (!refused) {
+            queued_at = refused || here ? -1 : found;
+            if (!refused && !here) {
                 g_travel_dest = found, g_travel_due = sceKernelGetProcessTime() + 900000u;
                 overlay_pad_press_back();
             }
@@ -809,7 +811,11 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
             }
             rect(mx, 410.f, mx + 320.f, 600.f, IM_COL32(48, 52, 58, 255));
             rect(mx, 600.f, mx + 320.f, 650.f, dark);
-            text(bold, 22.f, mx + 12.f, 612.f, white, maps[i]);
+            const int at = session_map_here();
+            const bool here = at >= 0 && !strcmp(travel_destination_id(at), ids[i]);
+            text(bold, 22.f, mx + 12.f, 612.f, here ? grey : white, maps[i]);
+            if (here)
+                text(body, 18.f, mx + 190.f, 615.f, grey, "you are here");
         }
         text(body, 20.f, 1200.f, 376.f, grey, refused ? "Cannot travel now (one is queued, or you are a session guest)"
                                                      : queued_at >= 0 ? "Travelling..." : "Cross: go to the map");
@@ -828,7 +834,10 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
             }
             rect(mx, 730.f, mx + 320.f, 880.f, IM_COL32(48, 52, 58, 255));
             rect(mx, 880.f, mx + 320.f, 920.f, dark);
-            text(bold, 22.f, mx + 12.f, 888.f, white, travel_destination_name(custom_first + first + i));
+            const bool here = custom_first + first + i == session_map_here();
+            text(bold, 22.f, mx + 12.f, 888.f, here ? grey : white, travel_destination_name(custom_first + first + i));
+            if (here)
+                text(body, 18.f, mx + 190.f, 891.f, grey, "you are here");
             g_custom_shown[g_custom_shown_count++] = custom_first + first + i;
         }
     } else if (slot == 2) { // mod manager

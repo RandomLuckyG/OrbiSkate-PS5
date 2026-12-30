@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The mod merge at boot (src/modmerge/vfs/merge.cpp) and the plugin's file access for it (vfs/io.h). The result is
-// /data/OrbiSkate/mods/patch/, which the mods layer (src/features/mods/layer.c) mounts as the game's Patch layer.
+// /data/OrbiSkateMods/patch/, which the mods layer (src/features/mods/layer.c) mounts as the game's Patch layer.
 // patch.stamp says what it was made from: "patch\n<stamp>" (patch/ holds it) or "none\n<stamp>" (no mod changes
 // anything). A merge runs only when the stamp differs. A live merge (modmerge_live, ReSkate live_mods.cpp) writes
 // "live\n<stamp>": the boot after it merges again, so the archives lose what the live merges left behind.
@@ -23,6 +23,7 @@
 
 extern "C" void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 extern "C" void rs_notify(const char *message);
+extern "C" void rs_notify_ready(unsigned mods); // src/plugin/main.c
 extern "C" int sceKernelOpen(const char *path, int flags, int mode);
 extern "C" long sceKernelLseek(int fd, long offset, int whence);
 extern "C" unsigned long sceKernelPread(int fd, void *buf, unsigned long size, long offset);
@@ -196,10 +197,10 @@ void mm::append_file(const std::string &path, std::span<const std::byte> data) {
 }
 
 namespace {
-constexpr const char *kMods = "/data/OrbiSkate/mods";
+constexpr const char *kMods = "/data/OrbiSkateMods";
 // In the stamp: bump it when a change to the merge changes what it writes, so the patch is merged again. Neither the build time
 // (every build merged again, 775 s with 4 maps, 2026-11-22) nor RS_VERSION (every plugin update merged again).
-constexpr const char *kStampVersion = "merge 2026-12-23.1";
+constexpr const char *kStampVersion = "merge 2026-12-31.1";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
@@ -374,6 +375,18 @@ extern "C" int modmerge_status(char *out, unsigned n) {
 
 namespace {
 void run() {
+    struct Ready { // the start's one toast, on every way out but a failed merge (which has its own)
+        bool failed = false;
+        ~Ready() {
+            if (failed) return;
+            std::size_t n = 0;
+            try {
+                n = enabled_mods().size();
+            } catch (...) { // no mods.json
+            }
+            rs_notify_ready(static_cast<unsigned>(n));
+        }
+    } ready;
     const std::string root = kMods, patch = root + "/patch", fresh = root + "/patch.new", stamp_file = root + "/patch.stamp";
     std::error_code ec;
     try {
@@ -401,7 +414,6 @@ void run() {
                 write_text(stamp_file, ready);
                 mm::remove_tree(next);
                 rs_log("OrbiSkate: modmerge: the patch merged in game is in place (%s)", stamp.c_str());
-                notify("OrbiSkate-PS5\nMods ready, the game starts");
                 return;
             }
         }
@@ -409,10 +421,6 @@ void run() {
         if (last == "none\n" + stamp || (last == "patch\n" + stamp && mm::file_exists(patch + "/layout.toc"))) {
             rs_log("OrbiSkate: modmerge: mods unchanged since the last merge (%s), %s", stamp.c_str(),
                    last[0] == 'p' ? "patch kept" : "no patch");
-            char text[64];
-            const auto n = enabled_mods().size();
-            std::snprintf(text, sizeof text, "%zu mod%s loaded", n, n == 1 ? "" : "s");
-            notify(text);
             return;
         }
         rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
@@ -438,17 +446,15 @@ void run() {
         write_text(stamp_file, (changed ? "patch\n" : "none\n") + stamp);
         const unsigned long ms = (sceKernelGetProcessTime() - start) / 1000;
         rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch", ms);
-        char text[128];
-        std::snprintf(text, sizeof text, "OrbiSkate-PS5 100%% [##########]\n%s in %lu s, the game starts",
-                      changed ? "Mods merged" : "Nothing to merge", (ms + 999) / 1000);
-        notify(text);
     } catch (const std::exception &e) {
+        ready.failed = true;
         rs_log("OrbiSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
         notify("Mod merge failed\nPlaying without mods");
         mm::remove_tree(fresh);
         mm::remove_tree(patch);
         mm::remove_tree(stamp_file);
     } catch (...) {
+        ready.failed = true;
         rs_log("OrbiSkate: modmerge: merge failed (unknown exception), the game runs without mods");
         notify("Mod merge failed\nPlaying without mods");
         mm::remove_tree(fresh);
@@ -491,7 +497,12 @@ int run_live() {
                 g_notify = true;
                 const unsigned long begun = sceKernelGetProcessTime();
                 const bool changed = mm::vfs::merge("/app0/Data", root, next, {}, {}, kStampVersion);
-                write_text(next_stamp, (changed ? "patch\n" : "none\n") + stamp);
+                // Beside the running game the heap can run out and leave a map out (Mirage, 2026-12-30): that patch is
+                // not kept, the next boot merges.
+                if (mm::vfs::ran_out_of_memory())
+                    rs_log("OrbiSkate: modmerge: live: a map was left out for lack of memory, the next boot merges again");
+                else
+                    write_text(next_stamp, (changed ? "patch\n" : "none\n") + stamp);
                 rs_log("OrbiSkate: modmerge: live: merged for the next start in %lu ms",
                        (sceKernelGetProcessTime() - begun) / 1000);
                 return 1;

@@ -198,3 +198,22 @@ state 13 on a custom map, calls primary slot `+0x28` (`0x7a28200`, `exit(this, 0
 object's vtable, the slot and `load_screen_exit`'s bytes; the screen closes (log and screen). The view then stays black
 until the time of day changes (seen with changes made from the menu), so the plugin changes it twice after closing the
 screen; that automatic step is not yet confirmed on the console. Why the level does not send the exit itself is not known.
+
+## Custom maps: black until the timeout (1.29, 2026-12-29)
+
+Measured on the console: state 13, then black for 64-65 s on bedroom at 30 and 59.9 flips alike, CPU and GPU idle, and
+the picture then comes by itself.
+
+Read in the eboot: `TransitionManager::requestTransitionIn` at image offset `0x1d99650` (live `0x2199650`, strings
+"[TransitionManager] requestTransitionIn..." referenced inside it, "No timeout set for waiting on world quality"). Its
+second argument points to a transition asset (low bit 2 masked off); `+0x30` is the world quality level waited for
+(0 none; the enum is `DingoTransitionWorldQualityLevel_None/Low/Medium/High`) and `+0x34` the timeout in seconds, both
+passed to the wait object (`call 0x1fe17f0`) kept at `manager+0x48`. Level 0 transitions in at once (`0x2199d90`).
+
+`load_screen_probe.c` hooks it, logs both values, and on a custom map shortens the timeout to 3 s for that one call.
+
+Console results with the 3 s wait (2026-12-29, selection in the menu to picture): bedroom about 75 s -> 16 s, CS2 Mirage
+about 15 s, Slop Rider about 62 s with it off (`fast_map_fade=0`; it reaches the quality by itself about 46 s after the
+transition starts) -> about 18 s with it on. Slop Rider had one `GPU_FAULT_PAGE_FAULT_ASYNC` in two runs with it on;
+bedroom had the same fault once before the hook existed, so the hook is not shown to be the cause. `fast_map_fade`
+(default 1) switches it off.

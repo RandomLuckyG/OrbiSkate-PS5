@@ -3,6 +3,7 @@
 // Skater API (skater_api.h). No Bail and noclip forward to their modules; game speed is ReSkate's
 // Extension/Skater/game_speed.cpp (slow motion: loop rate, MaxSimFps, TimeScale and the skater's step), notes/re/skater_api.md.
 
+#include "features/render/fps60.h"
 #include "core/common.h"
 #include "features/skater/skater_api.h"
 #include "features/boot/engine_settings.h"
@@ -445,7 +446,8 @@ void rs_skater_tick(void) {
     volatile uint32_t *loop_rate = set ? (volatile uint32_t *)(loop + ADDR_GAME_LOOP_SIM_RATE) : NULL;
     // As ReSkate: no slow motion in a multiplayer session (the clocks of the players would part).
     float speed = online_state() == ONLINE_IN_SESSION ? 1.0f : g_speed;
-    if (speed < 1.0f) {
+    const int full = fps60_enabled() && online_state() != ONLINE_IN_SESSION; // 60 steps a second at normal speed
+    if (speed < 1.0f || full) {
         if (!holding) {
             found = *scale, found_fps = *fps, holding = 1;
             if (!stepped)
@@ -455,7 +457,7 @@ void rs_skater_tick(void) {
         }
         // ReSkate game_speed.cpp: as many steps each real second as at full speed, each one shorter; the steps first, then
         // the clock. The loop takes ForceSimRate only through its setter (render_fps60.md), and puts its own back at state changes.
-        uint32_t rate = base && loop_rate ? (uint32_t)fminf(roundf((float)base / speed), 1200.0f) : 0;
+        uint32_t rate = base && loop_rate ? (uint32_t)fminf(roundf((float)(full ? 60 : base) / speed), 1200.0f) : 0;
         if (rate) {
             if (*loop_rate != rate)
                 set(loop, rate);

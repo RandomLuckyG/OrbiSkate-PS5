@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods in game (src/modmerge/live.cpp): the launcher's catalog (Thunderstore, ReSkate community) and install, the load
-// order in /data/OrbiSkate/mods/mods.json, and the live merge (ReSkate live_mods.cpp) into the patch the game mounted.
+// order in /data/OrbiSkateMods/mods.json, and the live merge (ReSkate live_mods.cpp) into the patch the game mounted.
 #pragma once
 
 #include <stdbool.h>
@@ -41,6 +41,10 @@ int mods_catalog_state(void);
 int mods_catalog_count(void);
 int mods_catalog_get(int i, ModsPackage *out); // 0 = ok
 void mods_install_async(const char *mod_id);
+// What the last merge left out of the mods (PC data the PS4 game has not), a line each; its length, 0 when nothing.
+int mods_left_out(char *out, unsigned n);
+// 1 with the catalog's version when it is newer than `have` (the catalog must be loaded); install_async updates it.
+int mods_update_version(const char *name, const char *have, char *out, unsigned n);
 int mods_category(int i, char *out, unsigned n); // Thunderstore category i of the catalog; 0 past the last
 void mods_cancel(void); // the download under way (an extraction runs to its end)
 // The download queue: mods_install_async adds to it, one job works through it. get: 1 while i is in it.

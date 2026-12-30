@@ -42,7 +42,7 @@ extern "C" void modmerge_selftest(void) {
         namespace fs = std::filesystem;
         std::error_code ec;
         int n = 0;
-        for (const auto &e : fs::directory_iterator("/data/OrbiSkate/mods", ec)) {
+        for (const auto &e : fs::directory_iterator("/data/OrbiSkateMods", ec)) {
             if (n++ < 8)
                 rs_log("OrbiSkate: modmerge: mods/%s%s", e.path().filename().c_str(), e.is_directory() ? "/" : "");
         }

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <span>
 #include <stdexcept>
 
 namespace dingosdk::frostbite {
@@ -223,19 +224,19 @@ std::vector<std::byte> write_binary_bundle(const BinaryBundle& bundle) {
                                    bundle.chunks.size(), "Binary bundle count overflow");
     if (total > std::numeric_limits<std::uint32_t>::max())
         throw std::overflow_error("Binary bundle has too many assets");
-    std::vector<std::byte> strings;
+    // The names are written straight into the output below: a string table built aside was some MiB more at the
+    // largest bundle, where the console's merge ran out of memory (2026-12-30).
+    std::size_t stringBytes = 0;
     std::vector<std::uint32_t> nameOffsets;
     nameOffsets.reserve(bundle.ebx.size() + bundle.resources.size());
-    const auto appendName = [&](const std::string& name) {
-        if (strings.size() > std::numeric_limits<std::uint32_t>::max())
+    const auto measureName = [&](const std::string& name) {
+        if (stringBytes > std::numeric_limits<std::uint32_t>::max())
             throw std::overflow_error("Binary bundle string table is too large");
-        nameOffsets.push_back(static_cast<std::uint32_t>(strings.size()));
-        strings.insert(strings.end(), reinterpret_cast<const std::byte*>(name.data()),
-                       reinterpret_cast<const std::byte*>(name.data() + name.size()));
-        strings.push_back(std::byte{});
+        nameOffsets.push_back(static_cast<std::uint32_t>(stringBytes));
+        stringBytes += name.size() + 1;
     };
-    for (const auto& asset : bundle.ebx) appendName(asset.name);
-    for (const auto& asset : bundle.resources) appendName(asset.name);
+    for (const auto& asset : bundle.ebx) measureName(asset.name);
+    for (const auto& asset : bundle.resources) measureName(asset.name);
 
     constexpr std::size_t shaStart = 36;
     const auto ebxStart = checked_add(shaStart, total * 20, "Binary bundle size overflow");
@@ -245,7 +246,7 @@ std::vector<std::byte> write_binary_bundle(const BinaryBundle& bundle) {
     const auto resourceIdStart = checked_add(resourceMetaStart, bundle.resources.size() * 16, "Binary bundle size overflow");
     const auto chunkStart = checked_add(resourceIdStart, bundle.resources.size() * 8, "Binary bundle size overflow");
     const auto stringStart = checked_add(chunkStart, bundle.chunks.size() * 24, "Binary bundle size overflow");
-    const auto metadataStart = checked_add(stringStart, strings.size(), "Binary bundle size overflow");
+    const auto metadataStart = checked_add(stringStart, stringBytes, "Binary bundle size overflow");
     const auto length = checked_add(metadataStart, bundle.chunkMetadata.size(), "Binary bundle size overflow");
     if (length > std::numeric_limits<std::uint32_t>::max())
         throw std::overflow_error("Binary bundle exceeds 4 GiB");
@@ -285,7 +286,10 @@ std::vector<std::byte> write_binary_bundle(const BinaryBundle& bundle) {
         writer.u32(asset.logicalOffset);
         writer.u32(asset.logicalSize);
     }
-    writer.bytes(strings);
+    // each name with its terminating zero
+    for (const auto& asset : bundle.ebx) writer.bytes(std::as_bytes(std::span(asset.name.c_str(), asset.name.size() + 1)));
+    for (const auto& asset : bundle.resources)
+        writer.bytes(std::as_bytes(std::span(asset.name.c_str(), asset.name.size() + 1)));
     writer.bytes(bundle.chunkMetadata);
     return writer.take();
 }

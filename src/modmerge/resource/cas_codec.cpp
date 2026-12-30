@@ -101,6 +101,19 @@ std::vector<std::byte> decode_cas(const std::span<const std::byte> encoded,
     Cursor cursor(encoded);
     std::vector<std::byte> output;
     std::vector<std::byte> scratch;
+    // The size the block headers add up to, reserved at once: grown block by block an 11 MiB chunk went through an 8 MiB
+    // buffer to a 16 MiB one, and the console's merge ran out of memory there (2026-12-30). A bad header is left for
+    // read_block to report.
+    std::size_t total = 0;
+    for (Cursor ahead = cursor; ahead.remaining() >= 8;) {
+        const std::size_t decoded = ahead.u32_be() & 0x00FFFFFFU;
+        const auto compression = ahead.u16_le();
+        const std::size_t encoded_size = ahead.u16_be() + (static_cast<std::size_t>((compression >> 8) & 0x0F) << 16);
+        if (encoded_size > ahead.remaining() || decoded > options.maximumOutputSize - total) break;
+        total += decoded;
+        static_cast<void>(ahead.take(encoded_size));
+    }
+    output.reserve(total);
     while (cursor.remaining() != 0) read_block(cursor, options, output, scratch);
     return output;
 }
