@@ -49,6 +49,7 @@ GoldHEN.
   `kstuff-14xx.elf` from [kstuff-ng](https://github.com/EchoStretch/kstuff-ng/releases), on 13.60 `kstuff.elf`. The two
   files are not interchangeable.
 - Your own copy of `skate.` **CUSA37423**, update **1.29**.
+  fpkg can be found here - [OrbiSkate](https://git.lbxmb.fr/interverti/orbiskate)
 
 ## How to use
 
