@@ -38,16 +38,14 @@ GoldHEN.
 
 ## Requirements
 
-- A PS5 on firmware **13.60** (the only one tested) with `kstuff` and an ELF loader (`elfldr`, port 9021).
+- A PS5 on firmware **13.60, 14.23, 14.40 or 14.42** with `kstuff` and an ELF loader (`elfldr`, port 9021). On 14.xx use
+  `kstuff-14xx.elf` from [kstuff-ng](https://github.com/EchoStretch/kstuff-ng/releases), on 13.60 `kstuff.elf`. The two
+  files are not interchangeable.
 - Your own copy of `skate.` **CUSA37423**, update **1.29**.
 
 ## How to use
 
-**Download `orbiskate-ps5-beta.elf` from the [latest release](https://github.com/RandomLuckyG/OrbiSkate-PS5/releases/latest)** (v1.1.0 beta 1).
-
-> The beta adds firmware **14.23, 14.40 and 14.42** (use `kstuff-14xx.elf` there). The author tested it on 13.60 only:
-> **it is not tested on 14.xx**, reports are welcome. The older stable build for 13.60 is `orbiskate-ps5.elf` in
-> [v1.0.0](https://github.com/RandomLuckyG/OrbiSkate-PS5/releases/tag/v1.0.0).
+**Download `orbiskate-ps5.elf` from the [latest release](https://github.com/RandomLuckyG/OrbiSkate-PS5/releases/latest).**
 
 1. Send the ELF file to the ELF loader, once after each console boot. A notification says it is ready.
 2. Start the game. The plugin loads by itself every time the game starts.

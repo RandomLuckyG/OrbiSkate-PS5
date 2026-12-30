@@ -15,7 +15,8 @@ maps, merging mods in the running game, the mods catalog fixes and the download 
 
 ## Requirements
 
-- A PS5 on firmware 13.60 (the only one tested) with `kstuff` and an ELF loader (`elfldr`, port 9021).
+- A PS5 on firmware 13.60, 14.23, 14.40 or 14.42 with `kstuff` (`kstuff-14xx` on 14.xx) and an ELF loader (`elfldr`,
+  port 9021).
 - Your own `skate.` `CUSA37423` with update 1.29.
 
 ## Use
