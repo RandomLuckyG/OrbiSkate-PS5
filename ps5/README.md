@@ -28,19 +28,9 @@ maps, merging mods in the running game, the mods catalog fixes and the download 
 Mods are on the **MODS** page. After changing the list, **APPLY + RELOAD** merges in the running game, restarts it by
 itself and starts with the new mods.
 
-## Status (tested on one console, 2026-12-28)
+## Status
 
-Only maps of about 150 MB have been tried; larger maps are untested.
-
-| What | State |
-|---|---|
-| Boot, offline play, local saves (`/data/OrbiSkate`), in-game menu | Works |
-| Mods catalog | Loads inside the game |
-| Custom maps | CS2 Mirage, brassy-bedroom and Slop Rider have been played, also with all three enabled. The picture takes a few minutes, behind the loading screen or a black screen; if it does not come, changing the time of day twice has helped. brassy-bedroom sometimes hangs while loading or crashes (GPU page fault, cause unknown) |
-| APPLY + RELOAD with a map | Works |
-| Other maps | Not working or not tested |
-| 60 fps | Does not work |
-| Online play | Not tested |
+What works and what is still in progress: [main README](../README.md#status).
 
 ## Build (WSL Ubuntu)
 
@@ -60,9 +50,14 @@ Output in `build-output/`: `orbiskate-ps5.elf` (launcher with the plugin inside)
 - `pthread_setspecific` crashes when called from an unregistered module; it is wrapped through a `call rax; ret` gadget
   in the game's `eboot.bin`.
 - The mods merge and the catalog use their own heap; GoldHEN's syscall 500 is not used.
-- A custom map's loading screen does not close by itself; the plugin closes it, then changes the time of day.
+- Entering a custom map, the plugin cuts the wait for world quality to 3 s (`fast_map_fade`).
+- Leaving a custom map hangs, so the game is restarted and travels after the boot (`map_restart`).
+- Mods are kept in `/data/OrbiSkateMods`: the console refuses a file nine folders under `/data`.
 - Update checks are off, so an upstream build does not replace this one.
 
 ## Developer tools
 
 `check_addresses.py` checks the 1.29 addresses against your own `eboot.bin`.
+
+Research on the console (live memory, logs, crash reports, virtual controller) uses
+[ps5-mod-env](https://github.com/RandomLuckyG/ps5-mod-env).

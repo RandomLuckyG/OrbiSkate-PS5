@@ -26,12 +26,17 @@ GoldHEN.
 - A standalone ELF launcher: no HEN needed
 - 60 fps, on by default (switch it in the menu)
 - Fixes for crashes and running out of memory while merging mods and in the mod catalog
+- One notification when the game starts
 
 **Custom maps**
 - APPLY + RELOAD: merge in game and restart automatically
 - Much shorter wait for the picture (brassy-bedroom: from 75 s to 16 s)
 - Leaving a custom map restarts the game and takes you to the place you picked
 - The map you are in is greyed out in the menu
+
+**Mods**
+- The merge needs less memory, so larger sets of mods fit
+- Mods with deep folders, such as Nike Pack, now install
 
 **Mod catalog**
 - Thumbnails, sorting and category filters
@@ -70,7 +75,7 @@ Mods are kept in `/data/OrbiSkateMods`. A folder from an earlier beta (`/data/Or
 
 ## Status
 
-Tested on one console, firmware 13.60 (2026-12-30).
+Version 1.2.0, tested on one console, firmware 13.60 (2026-12-31).
 
 **Only maps of about 150 MB have been tried. Larger maps are untested** and may take much longer, hang or crash.
 
@@ -82,8 +87,35 @@ Tested on one console, firmware 13.60 (2026-12-30).
 | Emote mods | ❌ Not working yet |
 | Custom maps: CS2 Mirage, brassy-bedroom, Slop Rider (also all three enabled together) | ⚠️ Playable; sometimes crash |
 | Other custom maps | ❔ Not tested |
+| Moving between the game's own maps | ✅ Works |
+| Leaving a custom map | 🚧 Restarts the game |
 | 60 fps, offline | ✅ Works, with occasional stutters |
-| Online play (and 60 fps in it) | ❔ Not tested |
+| Multiplayer | 🚧 Not tested on PS5 |
+
+## Work in progress
+
+- **Map switching.** Leaving a custom map hangs on PS5, so for now the game restarts and travels to the place you
+  picked. The goal is to switch without a restart.
+- **Emote mods.** They do not work yet: the mod merge leaves out some of their animations.
+- **Multiplayer.** The menu comes from OrbiSkate, but it has not been tried on PS5, with or without 60 fps. Online play
+  is off until you turn it on. OrbiSkate's server connects consoles; playing with PC ReSkate players is not possible.
+- **Crashes.** Custom maps sometimes crash with a GPU page fault, once right after opening the pause menu.
+- **Large mod sets.** With several large mods enabled, a texture can be left out.
+- **Script mods.** Mods that need Luau plugins, such as Sponsorship Progression, do not run by default.
+- **Updating a mod** from the menu (**CHECK FOR UPDATES**) is written but not tested.
+- **60 fps** can stutter at times.
+
+## Researched with ps5-mod-env
+
+The PS5 side of this port was researched on the console with
+**[ps5-mod-env](https://github.com/RandomLuckyG/ps5-mod-env)**, RandomLuckyG's PS5 modding, debugging and
+reverse-engineering studio, which both people and AI agents can drive from a PC. **You do not need it to play.**
+
+- **Loading without GoldHEN:** the first builds of the plugin were mapped into the running game with it, which is how
+  the loading method of the launcher was worked out.
+- **Reading the live game:** its memory, to follow why leaving a custom map hangs.
+- **Logs and crashes:** the game's log, the mods and the console's crash reports, over its API and FTP server.
+- **Testing:** pressing buttons with its virtual controller and checking the result on screenshots.
 
 ## Build
 
@@ -96,7 +128,8 @@ Released under the [GPL-3.0](LICENSE), like the projects it comes from.
 - [interverti](https://git.lbxmb.fr/interverti) and [Ex](https://git.lbxmb.fr/Exxx): OrbiSkate
 - [wra111th](https://git.lbxmb.fr/WRA111TH) and [Pooka](https://git.lbxmb.fr/pooka): OrbiSkate contributors
 - [Dingo Shenanigans](https://github.com/Dingo-Shenanigans/ReSkate): ReSkate
-- [RandomLuckyG](https://github.com/RandomLuckyG): PS5 port, launcher, custom maps, in-game mod merge
+- [RandomLuckyG](https://github.com/RandomLuckyG): PS5 port, launcher, custom maps, in-game mod merge,
+  [ps5-mod-env](https://github.com/RandomLuckyG/ps5-mod-env)
 - [OpenOrbis](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain), [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK),
   [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk), [Dear ImGui](https://github.com/ocornut/imgui)
 
