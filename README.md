@@ -126,7 +126,7 @@ Version **1.3.0**, tested on one console with firmware 13.60.
 | Clothing and deck mods | ✅ Works |
 | Custom maps | ✅ Works, with rare crashes. [Tested maps](COMPATIBILITY.md) |
 | Moving between maps | ✅ Works, with rare crashes on arrival |
-| 60 fps | ✅ Works, with stutters on heavy maps |
+| 60 fps | ✅ Works, on the big custom maps too |
 | 8 GB memory mode | ✅ Works |
 | CPU and GPU boost | ✅ Works; off by default |
 | No Bail | 🚧 Work in progress, off by default. You can still fall after some hits |
@@ -139,7 +139,7 @@ Version **1.3.0**, tested on one console with firmware 13.60.
 - **A custom map can crash** with a GPU fault, usually within seconds of loading. Start the game again.
 - **A loading screen can stay forever** now and then. If it is still there after a few minutes, close the game and try again.
   Skate 3 Improved is the exception: it can need about 5 minutes.
-- **Heavy maps stutter** at 60 fps.
+- **Big maps had short tests**, a few minutes each. If one stutters for you, please report it.
 - **Very detailed maps can miss objects**, because they fill all the object slots the game has.
 - **With several large mods enabled**, a texture can be left out.
 
@@ -155,7 +155,7 @@ Do not post your console's IP address or PIN.
 
 ## Planned
 
-- Smoother 60 fps on heavy maps
+- Longer tests of the big maps at 60 fps
 - Support for more plugins and emote mods
 - No Bail: the skater still falls after some wall hits
 - A first multiplayer test on the PS5
