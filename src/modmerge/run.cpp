@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The mod merge at boot (src/modmerge/vfs/merge.cpp) and the plugin's file access for it (vfs/io.h). The result is
-// /data/OrbiSkateMods/patch/, which the mods layer (src/features/mods/layer.c) mounts as the game's Patch layer.
+// /data/ProsperoSkateMods/patch/, which the mods layer (src/features/mods/layer.c) mounts as the game's Patch layer.
 // patch.stamp says what it was made from: "patch\n<stamp>" (patch/ holds it) or "none\n<stamp>" (no mod changes
 // anything). A merge runs only when the stamp differs. A live merge (modmerge_live, ReSkate live_mods.cpp) writes
 // "live\n<stamp>": the boot after it merges again, so the archives lose what the live merges left behind.
@@ -149,14 +149,45 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
     return data;
 }
 
-// link(2) is FreeBSD syscall 9, which the game's libkernel does not export (OpenOrbis stubs: only libkernel_sys has it).
+// PS5: the game may not make a link and there is no GoldHEN to lift that, but the launcher (ps5/launcher/main.c,
+// link_thread) stays resident as root and shares /data. A request is a file, written aside and renamed; the launcher takes
+// it by renaming it, makes the link and leaves an answer. Without a launcher (load_elf.py) the first one times out and
+// everything is copied. On the PS4 link(2) is FreeBSD syscall 9, which the game's libkernel does not export (OpenOrbis stubs: only libkernel_sys has it).
 // The game's process may not make one (EPERM); under GoldHEN's jailbreak it does, and both names are one file (console
 // probe, orbiskate.log 2026-12-13). The jailbreak lifts the whole process's sandbox for the call: the game waits for
 // the boot merge, and the merge links only then (vfs/merge.cpp).
 bool mm::hard_link(const std::string &from, const std::string &to) {
-    // PS5 without GoldHEN: syscall 500 (sys_sdk_jailbreak) is absent and would risk SIGSYS; fall back to normal copy.
-    (void)from;
-    (void)to;
+    constexpr const char *request = "/data/ProsperoSkate/link.req", *answer = "/data/ProsperoSkate/link.ans";
+    static bool absent = false;
+    static unsigned seq = 0;
+    if (absent) return false;
+    char want[32], got[64] = {};
+    std::snprintf(want, sizeof want, "%lu-%u ", sceKernelGetProcessTime(), ++seq);
+    try {
+        sceKernelUnlink(answer);
+        const std::string text = std::string(want) + "\n" + from + "\n" + to + "\n", aside = std::string(request) + ".tmp";
+        write_file(aside, {reinterpret_cast<const std::byte *>(text.data()), text.size()});
+        if (sceKernelRename(aside.c_str(), request) != 0) return false;
+    } catch (const std::exception &) {
+        return false;
+    }
+    for (unsigned ms = 0; ms < 12000; ms += 5) {
+        if (const int fd = sceKernelOpen(answer, 0, 0); fd >= 0) {
+            const auto n = static_cast<std::int64_t>(sceKernelPread(fd, got, sizeof got - 1, 0));
+            sceKernelClose(fd);
+            if (n > 0 && std::strncmp(got, want, std::strlen(want)) == 0) {
+                sceKernelUnlink(answer);
+                const bool ok = std::strcmp(got + std::strlen(want), "0") == 0;
+                if (!ok) rs_log("ProsperoSkate: modmerge: link refused, errno %.16s", got + std::strlen(want));
+                return ok;
+            }
+        }
+        // Nobody took it in 2 s: taken back. A request already taken gets the rest of the time.
+        if (ms == 2000 && sceKernelUnlink(request) == 0) break;
+        sceKernelUsleep(5000);
+    }
+    absent = true;
+    rs_log("ProsperoSkate: modmerge: no launcher answers for links, the mods' files are copied");
     return false;
 }
 
@@ -197,10 +228,10 @@ void mm::append_file(const std::string &path, std::span<const std::byte> data) {
 }
 
 namespace {
-constexpr const char *kMods = "/data/OrbiSkateMods";
+constexpr const char *kMods = "/data/ProsperoSkateMods";
 // In the stamp: bump it when a change to the merge changes what it writes, so the patch is merged again. Neither the build time
 // (every build merged again, 775 s with 4 maps, 2026-11-22) nor RS_VERSION (every plugin update merged again).
-constexpr const char *kStampVersion = "merge 2026-12-31.1";
+constexpr const char *kStampVersion = "merge 2026-12-31.5";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
@@ -214,7 +245,7 @@ void log_memory() {
     std::memcpy(m, raw + 8, sizeof m);
     unsigned long long h[4] = {};
     mm_heap_stats(h);
-    rs_log("OrbiSkate: modmerge: memory: libc heap rc %d in use %llu KiB (max %llu); flexible left rc %d %lu KiB; "
+    rs_log("ProsperoSkate: modmerge: memory: libc heap rc %d in use %llu KiB (max %llu); flexible left rc %d %lu KiB; "
            "merge heap in use %llu KiB (max %llu)", heap, (unsigned long long)(m[3] >> 10),
            (unsigned long long)(m[2] >> 10), flex, flexible >> 10, h[3] >> 10, h[2] >> 10);
 }
@@ -252,12 +283,12 @@ void share(int from, int to) {
     g_percent_cap.store(to);
 }
 
-// "OrbiSkate 40% [####------]" and the step under it.
+// "ProsperoSkate 40% [####------]" and the step under it.
 void bar(char *out, std::size_t n, const char *step) {
     const int percent = g_percent.load();
     char cells[11] = "----------";
     for (int i = 0; i < percent / 10 && i < 10; ++i) cells[i] = '#';
-    std::snprintf(out, n, "OrbiSkate-PS5 %d%% [%s]\n%.70s", percent, cells, step);
+    std::snprintf(out, n, "ProsperoSkate %d%% [%s]\n%.70s", percent, cells, step);
 }
 
 void notify(const char *text) {
@@ -285,7 +316,7 @@ void mm::remove_tree(const std::string &path) {
     if (ec) return; // not there (or not a folder)
     for (const auto &c : children) mm::remove_tree(c);
     const int rc = sceKernelRmdir(path.c_str());
-    if (rc != 0) rs_log("OrbiSkate: modmerge: %s not removed (0x%x)", path.c_str(), rc);
+    if (rc != 0) rs_log("ProsperoSkate: modmerge: %s not removed (0x%x)", path.c_str(), rc);
 }
 
 // "owner-Package_Name", the launcher's folder: "Package Name (owner)".
@@ -320,7 +351,7 @@ void mm::parallel(std::size_t n, const std::function<void(std::size_t)> &fn) {
         const int aff = scePthreadAttrSetaffinity(&attr, 0x3F); // cores 0-5, the game's
         const int rc = scePthreadCreate(&threads[started], &attr, loop, &run, "modmerge worker");
         scePthreadAttrDestroy(&attr);
-        if (!told.exchange(true)) rs_log("OrbiSkate: modmerge: workers: affinity rc 0x%x, first create rc 0x%x", aff, rc);
+        if (!told.exchange(true)) rs_log("ProsperoSkate: modmerge: workers: affinity rc 0x%x, first create rc 0x%x", aff, rc);
         if (rc != 0) break;
         ++started;
     }
@@ -394,7 +425,7 @@ void run() {
             if (fs::exists(patch, ec) || fs::exists(stamp_file, ec)) {
                 mm::remove_tree(patch);
                 mm::remove_tree(stamp_file);
-                rs_log("OrbiSkate: modmerge: no mods.json, the last patch is removed");
+                rs_log("ProsperoSkate: modmerge: no mods.json, the last patch is removed");
             }
             return;
         }
@@ -413,17 +444,17 @@ void run() {
                     throw std::runtime_error("cannot rename " + next);
                 write_text(stamp_file, ready);
                 mm::remove_tree(next);
-                rs_log("OrbiSkate: modmerge: the patch merged in game is in place (%s)", stamp.c_str());
+                rs_log("ProsperoSkate: modmerge: the patch merged in game is in place (%s)", stamp.c_str());
                 return;
             }
         }
         mm::remove_tree(next); // half merged, or the mods changed since
         if (last == "none\n" + stamp || (last == "patch\n" + stamp && mm::file_exists(patch + "/layout.toc"))) {
-            rs_log("OrbiSkate: modmerge: mods unchanged since the last merge (%s), %s", stamp.c_str(),
+            rs_log("ProsperoSkate: modmerge: mods unchanged since the last merge (%s), %s", stamp.c_str(),
                    last[0] == 'p' ? "patch kept" : "no patch");
             return;
         }
-        rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
+        rs_log("ProsperoSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
         g_percent.store(0);
         share(1, 5);
         char head[96], first[160];
@@ -445,17 +476,17 @@ void run() {
             throw std::runtime_error("cannot rename " + fresh);
         write_text(stamp_file, (changed ? "patch\n" : "none\n") + stamp);
         const unsigned long ms = (sceKernelGetProcessTime() - start) / 1000;
-        rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch", ms);
+        rs_log("ProsperoSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch", ms);
     } catch (const std::exception &e) {
         ready.failed = true;
-        rs_log("OrbiSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
+        rs_log("ProsperoSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
         notify("Mod merge failed\nPlaying without mods");
         mm::remove_tree(fresh);
         mm::remove_tree(patch);
         mm::remove_tree(stamp_file);
     } catch (...) {
         ready.failed = true;
-        rs_log("OrbiSkate: modmerge: merge failed (unknown exception), the game runs without mods");
+        rs_log("ProsperoSkate: modmerge: merge failed (unknown exception), the game runs without mods");
         notify("Mod merge failed\nPlaying without mods");
         mm::remove_tree(fresh);
         mm::remove_tree(patch);
@@ -476,7 +507,7 @@ int run_live() {
         const auto stamp = mm::vfs::stamp(root, kStampVersion);
         const auto last = read_text(stamp_file);
         if (last == "patch\n" + stamp || last == "live\n" + stamp) {
-            rs_log("OrbiSkate: modmerge: live: mods unchanged (%s)", stamp.c_str());
+            rs_log("ProsperoSkate: modmerge: live: mods unchanged (%s)", stamp.c_str());
             return 2;
         }
         // PS5: a new map cannot be mounted by the running game, and a live merge left one out (Mirage, 2026-12-28).
@@ -485,7 +516,7 @@ int run_live() {
         for (const auto &name : enabled_mods())
             if (mm::file_exists(root + "/" + name + "/reskate-levels.json")) {
                 const auto next = root + "/patch.next", next_stamp = root + "/patch.next.stamp";
-                rs_log("OrbiSkate: modmerge: live: a map is enabled, merging for the next start");
+                rs_log("ProsperoSkate: modmerge: live: a map is enabled, merging for the next start");
                 mm::remove_tree(stamp_file); // if this fails or the game closes, the next boot merges
                 mm::remove_tree(next_stamp);
                 mm::remove_tree(next);
@@ -500,14 +531,14 @@ int run_live() {
                 // Beside the running game the heap can run out and leave a map out (Mirage, 2026-12-30): that patch is
                 // not kept, the next boot merges.
                 if (mm::vfs::ran_out_of_memory())
-                    rs_log("OrbiSkate: modmerge: live: a map was left out for lack of memory, the next boot merges again");
+                    rs_log("ProsperoSkate: modmerge: live: a map was left out for lack of memory, the next boot merges again");
                 else
                     write_text(next_stamp, (changed ? "patch\n" : "none\n") + stamp);
-                rs_log("OrbiSkate: modmerge: live: merged for the next start in %lu ms",
+                rs_log("ProsperoSkate: modmerge: live: merged for the next start in %lu ms",
                        (sceKernelGetProcessTime() - begun) / 1000);
                 return 1;
             }
-        rs_log("OrbiSkate: modmerge: live: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
+        rs_log("ProsperoSkate: modmerge: live: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
         mm::remove_tree(staging);
         fs::create_directories(staging);
         const unsigned long start = sceKernelGetProcessTime();
@@ -538,18 +569,18 @@ int run_live() {
         }
         mm::remove_tree(staging);
         write_text(stamp_file, "live\n" + stamp);
-        rs_log("OrbiSkate: modmerge: live: %zu TOCs replaced, %zu back to the game's, in %lu ms", staged, restored,
+        rs_log("ProsperoSkate: modmerge: live: %zu TOCs replaced, %zu back to the game's, in %lu ms", staged, restored,
                (sceKernelGetProcessTime() - start) / 1000);
         return 0;
     } catch (const mm::vfs::NeedsRestart &e) {
-        rs_log("OrbiSkate: modmerge: live: restart needed: %.300s", e.what());
+        rs_log("ProsperoSkate: modmerge: live: restart needed: %.300s", e.what());
         mm::remove_tree(staging);
         mm::remove_tree(stamp_file); // the next boot merges
         return 1;
     } catch (const std::exception &e) {
-        rs_log("OrbiSkate: modmerge: live: merge failed, the next boot merges again: %.300s", e.what());
+        rs_log("ProsperoSkate: modmerge: live: merge failed, the next boot merges again: %.300s", e.what());
     } catch (...) {
-        rs_log("OrbiSkate: modmerge: live: merge failed (unknown exception), the next boot merges again");
+        rs_log("ProsperoSkate: modmerge: live: merge failed (unknown exception), the next boot merges again");
     }
     mm::remove_tree(staging);
     mm::remove_tree(stamp_file);
@@ -590,7 +621,7 @@ bool on_merge_thread(Job &job) {
     const int rc = scePthreadCreate(&thread, &attr, worker, &job, "modmerge");
     scePthreadAttrDestroy(&attr);
     if (rc != 0) {
-        rs_log("OrbiSkate: modmerge: thread not started (0x%x), no merge", rc);
+        rs_log("ProsperoSkate: modmerge: thread not started (0x%x), no merge", rc);
         return false;
     }
     // A notification shows about 5 s and a custom map takes minutes: while a boot merge runs, its last step comes
@@ -616,7 +647,7 @@ extern "C" void modmerge_run(void *oodle) {
     fb::set_oodle_decompress(reinterpret_cast<fb::OodleDecompress>(oodle));
     g_oodle.store(oodle != nullptr);
     if (!mm_heap_init()) {
-        rs_log("OrbiSkate: modmerge: no heap of its own, no merge (the game's libc heap is too small)");
+        rs_log("ProsperoSkate: modmerge: no heap of its own, no merge (the game's libc heap is too small)");
         return;
     }
     Job job{false, 0};
@@ -646,18 +677,18 @@ extern "C" int modmerge_ui_images(void) {
     int read = 0;
     try {
         mm::vfs::ui_images("/app0/Data", [&](std::size_t i, std::span<const std::uint8_t> a, std::uint32_t w, std::uint32_t h) {
-            if (used + a.size() > sizeof(pool)) return rs_log("OrbiSkate: game images: no room for picture %zu", i);
+            if (used + a.size() > sizeof(pool)) return rs_log("ProsperoSkate: game images: no room for picture %zu", i);
             std::memcpy(pool + used, a.data(), a.size());
             g_ui[i] = {pool + used, static_cast<int>(w), static_cast<int>(h)};
             used += a.size(), ++read;
         });
     } catch (const std::exception &e) {
-        rs_log("OrbiSkate: game images: %.200s", e.what());
+        rs_log("ProsperoSkate: game images: %.200s", e.what());
     } catch (...) {
-        rs_log("OrbiSkate: game images: unknown exception");
+        rs_log("ProsperoSkate: game images: unknown exception");
     }
     g_ui_read.store(true, std::memory_order_release);
-    rs_log("OrbiSkate: game images: %d of %zu read, %zu KiB", read, mm::vfs::ui_image_count, used >> 10);
+    rs_log("ProsperoSkate: game images: %d of %zu read, %zu KiB", read, mm::vfs::ui_image_count, used >> 10);
     return read;
 }
 
@@ -684,9 +715,9 @@ extern "C" int modmerge_map_picture(const char *mod, const char *level, unsigned
         *size = p.pixels.size(), *format = fmt, *width = w, *height = h;
         return 1;
     } catch (const std::exception &e) {
-        rs_log("OrbiSkate: map picture of %s: %.200s", mod, e.what());
+        rs_log("ProsperoSkate: map picture of %s: %.200s", mod, e.what());
     } catch (...) {
-        rs_log("OrbiSkate: map picture of %s: unknown exception", mod);
+        rs_log("ProsperoSkate: map picture of %s: unknown exception", mod);
     }
     return 0;
 }

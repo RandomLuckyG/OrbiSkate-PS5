@@ -23,8 +23,8 @@
 #include "build/ps4-1.29/addr.h"
 #endif
 
-#define RS_LOG_DIR "/data/OrbiSkate"
-#define RS_LOG_FILE RS_LOG_DIR "/orbiskate.log"
+#define RS_LOG_DIR "/data/ProsperoSkate"
+#define RS_LOG_FILE RS_LOG_DIR "/prosperoskate.log"
 #define RS_CONFIG_FILE RS_LOG_DIR "/config.ini"
 #define RS_MENU_FILE RS_LOG_DIR "/menu.ini"
 #if defined(PS4_VERSION_130)

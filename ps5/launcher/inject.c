@@ -17,6 +17,7 @@
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
 #include "inject.h"
+#include "settings.h"
 
 #define PAGE 0x4000UL
 #define EBOOT 0x400000L
@@ -27,6 +28,7 @@ extern const uint8_t plugin_start[], plugin_end[];
 __asm__(".section .rodata\n.balign 16\n.global plugin_start\nplugin_start:\n.incbin \"" PLUGIN_PATH "\"\n"
         ".global plugin_end\nplugin_end:\n.previous\n");
 
+static const uint8_t *g_elf; // the plugin to load: choose_plugin
 static pid_t g_pid;
 static lwpid_t g_tid;
 static struct reg g_orig;
@@ -161,7 +163,7 @@ static intptr_t lib_sym(const char *lib, const char *name) {
 
 // The image goes through a file that the game thread reads itself: writing it from outside with mdbg hung at the
 // first 2 MiB boundary of the mapping (twice at 0x200200000).
-#define IMAGE_PATH "/data/OrbiSkate/launcher.img"
+#define IMAGE_PATH "/data/ProsperoSkate/launcher.img"
 
 static int load_image(intptr_t base, const uint8_t *img, size_t len, intptr_t scratch) {
     const int fd = open(IMAGE_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -209,18 +211,18 @@ static int g_nph;
 static const void *at_vaddr(uint64_t va) {
     for (int i = 0; i < g_nph; i++)
         if (g_ph[i].p_type == PT_LOAD && va >= g_ph[i].p_vaddr && va < g_ph[i].p_vaddr + g_ph[i].p_filesz)
-            return plugin_start + g_ph[i].p_offset + (va - g_ph[i].p_vaddr);
+            return g_elf + g_ph[i].p_offset + (va - g_ph[i].p_vaddr);
     return NULL;
 }
 
 static uint64_t export_of(const char *want) {
-    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)plugin_start;
-    const Elf64_Shdr *sh = (const Elf64_Shdr *)(plugin_start + eh->e_shoff);
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)g_elf;
+    const Elf64_Shdr *sh = (const Elf64_Shdr *)(g_elf + eh->e_shoff);
     for (int i = 0; i < eh->e_shnum; i++) {
         if (sh[i].sh_type != SHT_SYMTAB && sh[i].sh_type != SHT_DYNSYM)
             continue;
-        const Elf64_Sym *s = (const Elf64_Sym *)(plugin_start + sh[i].sh_offset);
-        const char *str = (const char *)(plugin_start + sh[sh[i].sh_link].sh_offset);
+        const Elf64_Sym *s = (const Elf64_Sym *)(g_elf + sh[i].sh_offset);
+        const char *str = (const char *)(g_elf + sh[sh[i].sh_link].sh_offset);
         for (size_t k = 0; k < sh[i].sh_size / sizeof(*s); k++)
             if (s[k].st_shndx != SHN_UNDEF && !strcmp(str + s[k].st_name, want))
                 return s[k].st_value;
@@ -231,15 +233,43 @@ static uint64_t export_of(const char *want) {
 #define MAX_LIBS 32
 #define MAX_LATE 16
 
+// For testing: with plugin_file=1 in config.ini, a plugin sent as TEST_FILE is loaded instead of the one inside this program.
+// Replacing the running launcher is what the console went down in on 2026-12-31; a new plugin then needs no new launcher.
+#define TEST_FILE "/data/ProsperoSkate/plugin-test.elf"
+
+static void choose_plugin(void) {
+    static uint8_t *test;
+    g_elf = plugin_start;
+    free(test);
+    test = NULL;
+    const int fd = setting("plugin_file", 0) ? open(TEST_FILE, O_RDONLY) : -1;
+    if (fd < 0)
+        return;
+    const off_t size = lseek(fd, 0, SEEK_END);
+    size_t done = 0;
+    if (size > (off_t)sizeof(Elf64_Ehdr) && size < 64 << 20 && lseek(fd, 0, SEEK_SET) == 0 && (test = malloc((size_t)size)))
+        for (ssize_t n; done < (size_t)size && (n = read(fd, test + done, (size_t)size - done)) > 0;)
+            done += (size_t)n;
+    close(fd);
+    // A file still being sent has no section headers at its end yet.
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)test;
+    if (test && done == (size_t)size && !memcmp(test, "\x7f" "ELF", 4) && eh->e_shoff + (uint64_t)eh->e_shnum * sizeof(Elf64_Shdr) <= done) {
+        g_elf = test;
+        say("using %s (%zu bytes)\n", TEST_FILE, done);
+    } else
+        say("%s is not whole, the plugin inside is used\n", TEST_FILE);
+}
+
 static int load_and_start(void) {
-    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)plugin_start;
-    g_ph = (const Elf64_Phdr *)(plugin_start + eh->e_phoff);
+    choose_plugin();
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)g_elf;
+    g_ph = (const Elf64_Phdr *)(g_elf + eh->e_phoff);
     g_nph = eh->e_phnum;
     const Elf64_Dyn *dyn = NULL;
     uint64_t span = 0, file_span = 0;
     for (int i = 0; i < g_nph; i++) {
         if (g_ph[i].p_type == PT_DYNAMIC)
-            dyn = (const Elf64_Dyn *)(plugin_start + g_ph[i].p_offset);
+            dyn = (const Elf64_Dyn *)(g_elf + g_ph[i].p_offset);
         if (g_ph[i].p_type != PT_LOAD)
             continue;
         if (g_ph[i].p_vaddr + g_ph[i].p_memsz > span)
@@ -316,7 +346,7 @@ static int load_and_start(void) {
         return -1;
     for (int i = 0; i < g_nph; i++)
         if (g_ph[i].p_type == PT_LOAD)
-            memcpy(img + g_ph[i].p_vaddr, plugin_start + g_ph[i].p_offset, g_ph[i].p_filesz);
+            memcpy(img + g_ph[i].p_vaddr, g_elf + g_ph[i].p_offset, g_ph[i].p_filesz);
 
     struct { const char *name; uint64_t slot; } late[MAX_LATE];
     int nlate = 0, unresolved = 0, count = 0;

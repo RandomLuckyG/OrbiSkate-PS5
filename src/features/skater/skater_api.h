@@ -53,7 +53,7 @@ int rs_skater_teleport_pending(void);
 int rs_skater_position(float out[3]);
 /* The same tick's whole transform (16 floats: right, up, forward, translation), for the jump read-out. */
 int rs_skater_transform(float out[16]);
-/* Practice markers: RS_MARKER_SLOTS per map (the level the game reports), kept in /data/OrbiSkate/markers.txt; one slot is selected.
+/* Practice markers: RS_MARKER_SLOTS per map (the level the game reports), kept in /data/ProsperoSkate/markers.txt; one slot is selected.
  * A marker needs a level (rs_skater_map() is "" outside one). rs_skater_marker returns 1 and fills out (may be NULL) if the slot is set. */
 #define RS_MARKER_SLOTS 5
 const char *rs_skater_map(void);

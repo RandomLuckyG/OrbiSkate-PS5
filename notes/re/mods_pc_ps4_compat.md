@@ -245,3 +245,21 @@ console tested yet.
   `.../keys` this way only) and the chunks whose guid its bytes hold.
 - **Sha1 of `*_nwa` resources** in a music mod's manifest: that of the decoded bytes, where the game's is that of the
   stored ones. The files themselves read back right.
+
+## Resource ids differ between the two games (2026-12-31, console and PC)
+
+A resource with the same name can have another id (`BundleAsset::resourceId`) in the PS4 game. Read from both games' `items.toc`:
+
+| Texture | PC id | PS4 id |
+|---|---|---|
+| `gen_shirt_tshirtrelaxed_00001_c` | `02c7464a79e27e1d` | `ac3d20d21f34f917` |
+| `logo_7ply_2x2_001_co` | `2f75918b1e6a3733` | `f07bd9a8b5507285` |
+
+EBX name a resource by its id, and the game puts the pointer in its place when the bundle loads. The merge wrote a mod's copy of a game
+texture under the PC id, so the PS4 game's EBX named an id that no longer existed: the raw id stayed and was used as a pointer.
+Crash: signal 10 at image `0x76e9142` (`mov rax, [rdi]`) with rdi `ac3d20d21f34f914` or `7d99219499d98c7c`, the PS4 ids of the shirt and
+the deck without the two low bits, 0.7 s after the skater was made. Three starts of three with our clothes and deck mods on.
+
+Fix (`merge.cpp`, `game_ids`): a replaced resource keeps the PS4 id, and the mod's own EBX that name it by the PC id are changed to it.
+This concerns every PC mod that replaces a game texture instead of adding one (Nike Pack adds its own, so it never showed).
+Not covered: a mod's EBX that names a game resource the mod does not carry.

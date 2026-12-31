@@ -42,3 +42,23 @@ exactly the PC overflow ReSkate describes ("Slot 131072 formerly indexed pointer
 `src/features/world/pool_usage.c` (cfg `pool_usage`): the hook records each snapshot (`owner+0x60+index*8` after the
 original), the client tick reads once a second the highest non-zero entry, top page down, as ReSkate's
 `world_pool_usage.cpp` does. Read-only. The PC fix (`entity_pages.h`, 434 instruction patches) is not ported.
+
+## Peaks on the console (2026-12-31, fw 13.60, 8 GiB)
+
+| Map | highest slot in use | |
+|---|---|---|
+| San Van | 70618 (53 %), 93184 with Skate 3 merged in | |
+| Skate 2 Improved | 128018 (97 %) | played, seen in pictures |
+| Skate 3 Improved | **131072, FULL** after its slow load | seen in a picture |
+| Venice Beach GTA5 | **131071** (the last slot but one) before and after state 13 | played, seen in pictures; full or nearly, so ReSkate's PC fix may be needed |
+| South Florida | 118682 (90 %), 127998 (97 %) in San Van with it merged in | seen in a picture |
+| Tokyo 2026 | **131072, FULL** | played, pictures |
+| TITS | **131072, FULL** | played, pictures |
+| Schoolyard | 129464 (98 %) | played, pictures |
+| Southbank | 129844 (99 %) | played, pictures |
+| Timber Ridge | not read well (11426 is the last line) | played, pictures |
+| Lyon HDV | 130350 (99 %) in the load that hung in client state 8; 113742 (86 %) in one that did not | seen in pictures |
+
+FULL means the next slot writes into the snapshot's bookkeeping block. No crash from it was seen in runs of about a minute; a
+longer session is not tested. The small maps are near the limit too, so the count is not the size of the map: slots may be
+handed out from the top (not checked).

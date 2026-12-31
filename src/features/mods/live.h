@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods in game (src/modmerge/live.cpp): the launcher's catalog (Thunderstore, ReSkate community) and install, the load
-// order in /data/OrbiSkateMods/mods.json, and the live merge (ReSkate live_mods.cpp) into the patch the game mounted.
+// order in /data/ProsperoSkateMods/mods.json, and the live merge (ReSkate live_mods.cpp) into the patch the game mounted.
 #pragma once
 
 #include <stdbool.h>
@@ -64,6 +64,7 @@ typedef struct {
 int mods_installed(ModsRow *rows, int max);        // reads the disk: not every frame
 int mods_set_enabled(const char *name, bool on);   // 0 = ok, -1 busy or failed
 int mods_move(const char *name, int delta);        // -1 up (higher priority), +1 down; 0 = ok
+void mods_install_builtin(void);                   // plugin start, before the merge: the fork's own mods, once each
 int mods_delete(const char *name);                 // removes the mod's folder and its mods.json entry; 0 = ok
 
 #ifdef __cplusplus

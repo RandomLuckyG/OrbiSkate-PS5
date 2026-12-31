@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "texture_ps4.h"
+#include "cas_codec.h"
 
 #include <algorithm>
 #include <cstring>
@@ -122,14 +123,16 @@ std::vector<std::byte> ps4_header(std::span<const std::byte> header) {
     return out;
 }
 
-Ps4Data to_ps4(std::span<const std::byte> header, std::span<const std::byte> data, std::uint64_t pcOffset) {
-    const auto l = layout(header);
+namespace {
+// `size` PC bytes, read through fetch(from, size), in rising order when the texture has one slice.
+template <class Fetch> Ps4Data convert(const Layout& l, std::size_t size, std::uint64_t pcOffset, Fetch fetch) {
     std::size_t first = 0;
     while (first < l.mips.size() && l.mips[first].pcOffset != pcOffset) ++first;
     if (first == l.mips.size()) throw std::runtime_error("no texture mip starts at " + std::to_string(pcOffset));
-    if (l.pcTotal - pcOffset != data.size()) throw std::runtime_error("texture data does not end with the last mip");
+    if (l.pcTotal - pcOffset != size) throw std::runtime_error("texture data does not end with the last mip");
     Ps4Data out;
     out.offset = l.mips[first].ps4Offset;
+    out.data.reserve(encoded_cas_size(l.ps4Total - out.offset));
     out.data.assign(l.ps4Total - out.offset, std::byte{});
     for (std::size_t m = first; m < l.mips.size(); ++m) {
         const auto& mip = l.mips[m];
@@ -147,20 +150,38 @@ Ps4Data to_ps4(std::span<const std::byte> header, std::span<const std::byte> dat
         std::uint64_t in_tile[64];
         for (std::uint32_t y = 0; y < 8; ++y)
             for (std::uint32_t x = 0; x < 8; ++x) in_tile[y * 8 + x] = coord(x, y) - coord(0, 0);
-        for (std::uint32_t ty = 0; ty < mip.blocksHigh; ty += 8)
-            for (std::uint32_t tx = 0; tx < mip.blocksWide; tx += 8) {
-                const auto base = coord(tx, ty);
-                for (std::uint32_t by = ty; by < std::min(ty + 8, mip.blocksHigh); ++by)
-                    for (std::uint32_t bx = tx; bx < std::min(tx + 8, mip.blocksWide); ++bx) {
-                        const auto at = base + in_tile[(by - ty) * 8 + (bx - tx)];
-                        if (at + l.unit > mip.ps4Size) throw std::runtime_error("GNM surface coord failed");
-                        const auto block = (std::uint64_t{by} * mip.blocksWide + bx) * l.unit;
-                        for (std::uint32_t s = 0; s < l.slices; ++s)
-                            std::memcpy(out.data.data() + to + s * mip.ps4Size + at, data.data() + from + s * mip.pcSize + block, l.unit);
-                    }
+        const std::uint64_t row = std::uint64_t{mip.blocksWide} * l.unit;
+        for (std::uint32_t s = 0; s < l.slices; ++s)
+            for (std::uint32_t ty = 0; ty < mip.blocksHigh; ty += 8) {
+                const auto high = std::min(ty + 8, mip.blocksHigh) - ty;
+                const std::span<const std::byte> rows = fetch(from + s * mip.pcSize + ty * row, high * row);
+                for (std::uint32_t tx = 0; tx < mip.blocksWide; tx += 8) {
+                    const auto base = coord(tx, ty);
+                    for (std::uint32_t y = 0; y < high; ++y)
+                        for (std::uint32_t bx = tx; bx < std::min(tx + 8, mip.blocksWide); ++bx) {
+                            const auto at = base + in_tile[y * 8 + (bx - tx)];
+                            if (at + l.unit > mip.ps4Size) throw std::runtime_error("GNM surface coord failed");
+                            std::memcpy(out.data.data() + to + s * mip.ps4Size + at, rows.data() + y * row + bx * l.unit, l.unit);
+                        }
+                }
             }
     }
     return out;
+}
+} // namespace
+
+Ps4Data to_ps4(std::span<const std::byte> header, std::span<const std::byte> data, std::uint64_t pcOffset) {
+    return convert(layout(header), data.size(), pcOffset, [&](std::size_t from, std::size_t size) {
+        if (from > data.size() || size > data.size() - from) throw std::runtime_error("texture data is too short");
+        return data.subspan(from, size);
+    });
+}
+
+Ps4Data to_ps4_stored(std::span<const std::byte> header, std::span<const std::byte> stored, std::uint64_t pcOffset) {
+    const auto l = layout(header);
+    if (l.slices != 1) return to_ps4(header, decode_cas(stored), pcOffset);
+    CasStream stream(stored);
+    return convert(l, decoded_cas_size(stored), pcOffset, [&](std::size_t from, std::size_t size) { return stream.at(from, size); });
 }
 
 Rgba from_ps4(std::span<const std::byte> header, std::span<const std::byte> data, std::uint64_t offset, std::uint32_t side) {

@@ -40,6 +40,25 @@ struct CasEncodeOptions {
 
 [[nodiscard]] std::vector<std::byte> decode_cas(std::span<const std::byte> encoded,
                                                 const CasDecodeOptions& options = {});
+// What the block headers of `encoded` add up to, unread: decode_cas's size, if it decodes.
+[[nodiscard]] std::size_t decoded_cas_size(std::span<const std::byte> encoded);
+// The decoded bytes in order, a few blocks at a time: at(from, size) gives [from, from + size), `from` never before the
+// last call's. Throws as decode_cas, and past the end.
+class CasStream {
+public:
+    explicit CasStream(std::span<const std::byte> encoded) : encoded_(encoded) {}
+    std::span<const std::byte> at(std::size_t from, std::size_t size);
+
+private:
+    std::span<const std::byte> encoded_;
+    std::size_t start_{}; // where held_ starts in the decoded bytes
+    std::vector<std::byte> held_, scratch_;
+};
+// encode_cas(bytes) in bytes' own buffer, without a second copy when it has room for encoded_cas_size(bytes.size()).
+void encode_cas_in_place(std::vector<std::byte>& bytes);
+[[nodiscard]] constexpr std::size_t encoded_cas_size(std::size_t decoded) {
+    return decoded + (decoded ? (decoded + 0xFFFF) / 0x10000 : 1) * 8;
+}
 [[nodiscard]] std::vector<std::byte> encode_cas(std::span<const std::byte> decoded,
                                                 const CasEncodeOptions& options = {});
 

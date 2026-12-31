@@ -201,7 +201,7 @@ static void self_check(void) {
     restore(&cur[200], back);
     dz = back[10] - 3.165f;
     ok = ok && dz < 0.001f && dz > -0.001f;
-    rs_log("OrbiSkate: pose sync: codec self check %s (key pose in %d parts)", ok ? "ok" : "FAILED", key_parts);
+    rs_log("ProsperoSkate: pose sync: codec self check %s (key pose in %d parts)", ok ? "ok" : "FAILED", key_parts);
 }
 
 // ---- local skater: the component the game gave a physics core to ----
@@ -271,6 +271,16 @@ static int any_peer(void) {
     return 0;
 }
 
+static float g_bones[2][RS_POSE_BONES * 12];
+static volatile int g_bones_at;
+static volatile uint64_t g_bones_until, g_bones_us;
+const float *pose_sync_local_bones(void) {
+    uint64_t now = sceKernelGetProcessTime();
+    g_bones_until = now + 2000000u;
+    int at = __atomic_load_n(&g_bones_at, __ATOMIC_ACQUIRE);
+    return at && now - g_bones_us < 250000u ? g_bones[at - 1] : NULL;
+}
+
 void pose_sync_capture(uint64_t comp) {
     static int checked;
     static uint64_t next_us;
@@ -296,13 +306,22 @@ void pose_sync_capture(uint64_t comp) {
         if (rd64(comp) != g_base + ADDR_MP_SKATER_COMPONENT_VTABLE)
             return;
         unsigned n = bone_count(comp);
-        rs_log("OrbiSkate: [+%lu ms] pose sync: local skater component %p, %u bones%s", elapsed_ms(), (void *)comp, n,
+        rs_log("ProsperoSkate: [+%lu ms] pose sync: local skater component %p, %u bones%s", elapsed_ms(), (void *)comp, n,
                n == RS_POSE_BONES ? "" : " (refused)");
         if (n != RS_POSE_BONES)
             return;
         g_local = comp, g_key_in = 0;
     }
     g_local_seen = seen_now;
+    if (seen_now < g_bones_until) {
+        uint64_t from = pose_sync_buffer(comp);
+        int next = g_bones_at != 1; // 0 none yet, else 1 + the copy last written
+        if (from) {
+            memcpy(g_bones[next], (const void *)from, sizeof(g_bones[next]));
+            __atomic_store_n(&g_bones_at, 1 + next, __ATOMIC_RELEASE);
+            g_bones_us = seen_now;
+        }
+    }
     g_x_local++;
     uint64_t now = sceKernelGetProcessTime();
     if (online_state() != ONLINE_IN_SESSION) {
@@ -456,7 +475,7 @@ uint64_t pose_sync_request_appearance(uint64_t e, uint64_t local) {
             flag_set(rd64(cust + 0x118), &one, 1);
         return cust;
     }
-    rs_log("OrbiSkate: remote actor:   appearance not requested (customization %p, local %p)", (void *)cust, (void *)mine);
+    rs_log("ProsperoSkate: remote actor:   appearance not requested (customization %p, local %p)", (void *)cust, (void *)mine);
     return 0;
 }
 
@@ -495,7 +514,7 @@ static const char *spawn(remote *r, const float *root) {
         release(result[1]);
     desc_destroy((uint64_t)(desc + 0x10));
     uint64_t e = result[0];
-    rs_log("OrbiSkate: [+%lu ms] remote skater: created entity %p (vtable %s), parent %p, blueprint %p", elapsed_ms(), (void *)e,
+    rs_log("ProsperoSkate: [+%lu ms] remote skater: created entity %p (vtable %s), parent %p, blueprint %p", elapsed_ms(), (void *)e,
            rd64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE ? "skater" : "OTHER", (void *)src->parent, (void *)params[0]);
     if (!e || e == le)
         return "the game made no entity";
@@ -523,7 +542,7 @@ static const char *spawn(remote *r, const float *root) {
     }
     place_notify(e, root, 0, 1);
     uint64_t place = rd64(vt + 0x178);
-    rs_log("OrbiSkate: remote skater:   component %p, flags +28 %08x, [e+618] %s, core %p, cf %u d3 %u, holder %p", (void *)comp,
+    rs_log("ProsperoSkate: remote skater:   component %p, flags +28 %08x, [e+618] %s, core %p, cf %u d3 %u, holder %p", (void *)comp,
            rd32(e + 0x28), rd64(e + 0x618) == comp ? "= component" : "differs", (void *)rd64(comp + 0x78), rd8(comp + 0xcf),
            rd8(comp + 0xd3), (void *)rd64(comp + 0xa8));
     if (!(rd32(e + 0x28) & 8) || rd64(comp + 0x78) || !code(place))
@@ -533,7 +552,7 @@ static const char *spawn(remote *r, const float *root) {
     r->entity = e, r->context = ctx, r->local = le, r->place = (void (*)(uint64_t, const float *))place;
     r->bones_ok = 0, r->applied = 0, r->seen_us = sceKernelGetProcessTime();
     __atomic_store_n(&r->comp, comp, __ATOMIC_RELEASE);
-    rs_log("OrbiSkate: [+%lu ms] remote skater: shown, entity %p component %p customization %p at %.2f %.2f %.2f", elapsed_ms(), (void *)e,
+    rs_log("ProsperoSkate: [+%lu ms] remote skater: shown, entity %p component %p customization %p at %.2f %.2f %.2f", elapsed_ms(), (void *)e,
            (void *)comp, (void *)cust, root[12], root[13], root[14]);
     return NULL;
 }
@@ -559,7 +578,7 @@ static void despawn(int slot, const char *why) {
     remote_board_remove(slot, why, 1); // before its skater: the board's bus hangs under the skater's
     if (!e)
         return;
-    rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d %s (%s), entity %p", elapsed_ms(), slot,
+    rs_log("ProsperoSkate: [+%lu ms] remote skater: slot %d %s (%s), entity %p", elapsed_ms(), slot,
            pose_sync_destroy_entity(e, g_base + ADDR_MP_SKATER_ENTITY_VTABLE, r->context), why, (void *)e);
 }
 
@@ -583,7 +602,7 @@ void pose_sync_apply(uint64_t comp) {
         if (!r->bones_ok) {
             unsigned n = bone_count(comp);
             r->bones_ok = n == RS_POSE_BONES ? 1 : -1;
-            rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d, %u bones in its pose%s", elapsed_ms(), s, n,
+            rs_log("ProsperoSkate: [+%lu ms] remote skater: slot %d, %u bones in its pose%s", elapsed_ms(), s, n,
                    r->bones_ok > 0 ? "" : " (refused, nothing written)");
         }
         if (r->bones_ok < 0)
@@ -618,7 +637,7 @@ static void remote_tick(void) {
             if (!gone && rd64(le + 0x20) == r->context)
                 despawn(s, "local skater changed");
             else { // another level, or taken by this one
-                rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d forgotten (%s), entity %p, last animated %lu ms ago", elapsed_ms(), s,
+                rs_log("ProsperoSkate: [+%lu ms] remote skater: slot %d forgotten (%s), entity %p, last animated %lu ms ago", elapsed_ms(), s,
                        gone ? "no longer animated" : "another level", (void *)r->entity, (unsigned long)((now - r->seen_us) / 1000));
                 __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE), r->entity = 0, r->state = REMOTE_NONE;
                 remote_board_remove(s, "level", 0);
@@ -636,11 +655,12 @@ static void remote_tick(void) {
         if (why) {
             r->local = le;
             snprintf(r->why, sizeof(r->why), "%s", why);
-            rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d not shown: %s", elapsed_ms(), s, why);
+            rs_log("ProsperoSkate: [+%lu ms] remote skater: slot %d not shown: %s", elapsed_ms(), s, why);
         }
     }
 }
 
+uint64_t pose_sync_local_component(void) { return g_local && rd64(g_local + 0x78) ? g_local : 0; }
 uint64_t pose_sync_local_entity(void) { return local_entity(); }
 uint64_t pose_sync_remote_entity(int slot) { return slot >= 0 && slot < RS_POSE_PEERS ? g_remote[slot].entity : 0; }
 uint64_t pose_sync_customization(uint64_t entity) { return find_component(entity, 0, rd32(g_base + ADDR_MP_CUSTOMIZATION_TYPE_RANGE)); }
@@ -664,6 +684,7 @@ const char *pose_sync_slot_status(int slot) {
 #else
 static void remote_tick(void) {}
 uint64_t pose_sync_local_entity(void) { return 0; }
+uint64_t pose_sync_local_component(void) { return 0; }
 uint64_t pose_sync_remote_entity(int slot) { (void)slot; return 0; }
 uint64_t pose_sync_customization(uint64_t entity) { (void)entity; return 0; }
 void pose_sync_apply(uint64_t component) { (void)component; }
@@ -764,19 +785,19 @@ void pose_sync_tick(void) {
         return;
     log_us = now;
     if (g_sent_poses || rx_datagrams || g_blocked)
-        rs_log("OrbiSkate: [+%lu ms] pose sync: sent %u poses %u datagrams %u B; received %u datagrams %u B (%u bad, %u not ours); local %p, %u blocked",
+        rs_log("ProsperoSkate: [+%lu ms] pose sync: sent %u poses %u datagrams %u B; received %u datagrams %u B (%u bad, %u not ours); local %p, %u blocked",
                elapsed_ms(), g_sent_poses, g_sent_datagrams, g_sent_bytes, rx_datagrams, rx_bytes, rx_bad, rx_other, (void *)g_local, g_blocked);
     for (int s = 0; s < RS_POSE_PEERS; s++)
         if (g_rx[s].datagrams)
-            rs_log("OrbiSkate: pose sync:   slot %d: %u datagrams, %u entries, %u seq gaps, %u bad, %u/%u bones known, root %.2f %.2f %.2f; %s", s,
+            rs_log("ProsperoSkate: pose sync:   slot %d: %u datagrams, %u entries, %u seq gaps, %u bad, %u/%u bones known, root %.2f %.2f %.2f; %s", s,
                    g_rx[s].datagrams, g_rx[s].entries, g_rx[s].gaps, g_rx[s].bad, g_rx[s].known, RS_POSE_BONES, g_rx[s].root[12],
                    g_rx[s].root[13], g_rx[s].root[14], pose_sync_slot_status(s));
 #if defined(ADDR_MP_ENTITY_INIT_DATA_VTABLE)
     for (int s = 0; s < RS_POSE_PEERS; s++)
         if (g_remote[s].entity)
-            rs_log("OrbiSkate: remote skater:   slot %d entity %p, %u poses applied", s, (void *)g_remote[s].entity, g_remote[s].applied);
+            rs_log("ProsperoSkate: remote skater:   slot %d entity %p, %u poses applied", s, (void *)g_remote[s].entity, g_remote[s].applied);
 #endif
-    rs_log("OrbiSkate: pose sync: capture local %u, other %u, core lost %u, not in session %u, no peer %u, waiting %u; %u bones changed per "
+    rs_log("ProsperoSkate: pose sync: capture local %u, other %u, core lost %u, not in session %u, no peer %u, waiting %u; %u bones changed per "
            "delta pose", g_x_local, g_x_other, g_x_nocore, g_x_state, g_x_nopeer, g_x_wait, g_delta_poses ? g_delta_bones / g_delta_poses : 0);
     g_delta_poses = g_delta_bones = 0;
     g_x_local = g_x_other = g_x_nocore = g_x_state = g_x_nopeer = g_x_wait = 0;
@@ -793,10 +814,12 @@ void pose_sync_apply(uint64_t component) { (void)component; }
 void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) { (void)entity, (void)desc, (void)params; }
 const char *pose_sync_slot_status(int slot) { return slot == online_slot() ? "you" : online_peer_present(slot) ? "present" : ""; }
 uint64_t pose_sync_local_entity(void) { return 0; }
+uint64_t pose_sync_local_component(void) { return 0; }
 uint64_t pose_sync_remote_entity(int slot) { (void)slot; return 0; }
 uint64_t pose_sync_customization(uint64_t entity) { (void)entity; return 0; }
 int pose_sync_peer_position(int slot, float pos[3]) { (void)slot, (void)pos; return 0; }
 int pose_sync_peer_root(int slot, float m[16]) { (void)slot, (void)m; return 0; }
 int pose_sync_local_root(float m[16]) { (void)m; return 0; }
+const float *pose_sync_local_bones(void) { return NULL; }
 uint64_t pose_sync_local_core(void) { return 0; }
 #endif

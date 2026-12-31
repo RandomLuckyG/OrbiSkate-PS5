@@ -45,13 +45,23 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
         rs_revert_boost_note_state(selector, held);
         return held;
     }
+    // A fall from the ground is not held: the body is already falling then, and only its feet stayed on the board (console 2026-12-31).
+    // It is kept from starting by the raised limits (tuning.cpp, kNoBail). What still gets through is logged with its cause.
+    if (next == 504 && current >= 100 && current < 200 && cfg_enabled("no_bail") && !rs_no_bail_dismounting(selector)) {
+        static unsigned s_told;
+        uint64_t w[3];
+        rs_no_bail_words(selector, w);
+        if (s_told++ < 40)
+            rs_log("ProsperoSkate: [+%lu ms] no_bail: fall %u -> 504 let through, words %016lx %016lx %016lx", elapsed_ms(), (unsigned)current,
+                   (unsigned long)w[0], (unsigned long)w[1], (unsigned long)w[2]);
+    }
     {   // ponytail: every state change while No Bail or Return after a bail is on, to see what a fall off the board is (user reports 2026-10-27,
         // 2026-10-31); drop once both hold
         static uint32_t s_last;
         static unsigned s_logged;
         if (next != s_last && (cfg_enabled("no_bail") || cfg_enabled("return_after_bail") || cfg_enabled("speed_hud")) && s_logged++ < 250)
-            rs_log("OrbiSkate: [+%lu ms] no_bail: state %u -> %u (current %u), selector 0x%lx", elapsed_ms(), (unsigned)s_last, (unsigned)next,
-                   (unsigned)current, (unsigned long)selector);
+            rs_log("OrbiSkate: [+%lu ms] no_bail: state %u -> %u (current %u), selector 0x%lx%s", elapsed_ms(), (unsigned)s_last, (unsigned)next,
+                   (unsigned)current, (unsigned long)selector, next == 504 && rs_no_bail_dismounting(selector) ? ", the player steps off" : "");
         s_last = next;
     }
     rs_score_hud_note_state(next);

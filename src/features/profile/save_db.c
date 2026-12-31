@@ -7,6 +7,7 @@
 // SQLite is built single-threaded (SQLITE_THREADSAFE=0): only the save thread may call it.
 
 
+#include "core/common.h"
 #include "features/profile/save_db_internal.h"
 
 // ---- VFS -------------------------------------------------------------------------------------
@@ -313,6 +314,46 @@ int sdb_create(const char *path, const char *tmp, const char *kind, const char *
     return ok;
 }
 
+// The save a new player starts with (ps5/make_starter_save.py): intro done, everything unlocked, our white tee and white deck.
+__asm__(".section .rodata\n.balign 16\nrs_starter:\n.incbin \"assets/starter_profile.sqlite3\"\nrs_starter_end:\n.previous\n");
+extern __attribute__((visibility("hidden"))) const char rs_starter[], rs_starter_end[];
+
+static int write_save(const char *data, size_t size) {
+    int ok = 0;
+    sceKernelUnlink(RS_SAVE_TMP);
+    const int fd = sceKernelOpen(RS_SAVE_TMP, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    if (fd >= 0) {
+        size_t done = 0;
+        for (long n; done < size && (n = (long)sceKernelWrite(fd, data + done, size - done)) > 0;)
+            done += (size_t)n;
+        sceKernelClose(fd);
+        ok = done == size && sceKernelRename(RS_SAVE_TMP, RS_SAVE_DB_PATH) >= 0; // whole, or not at all
+    }
+    return ok;
+}
+
+// A save put there over FTP belongs to someone else: the game may read it and not write it, and played without any save. The same
+// bytes in a file of its own take its place.
+static void own_save(void) {
+    int fd = sceKernelOpen(RS_SAVE_DB_PATH, 2 /* read, write */, 0);
+    if (fd >= 0) {
+        sceKernelClose(fd);
+        return;
+    }
+    if ((fd = sceKernelOpen(RS_SAVE_DB_PATH, RS_O_RDONLY, 0)) < 0)
+        return;
+    const long size = (long)sceKernelLseek(fd, 0, 2);
+    char *data = size > 0 && size <= 64 << 20 ? malloc((size_t)size) : NULL;
+    long done = 0;
+    if (data && sceKernelLseek(fd, 0, 0) == 0)
+        for (long n; done < size && (n = (long)sceKernelRead(fd, data + done, (size_t)(size - done))) > 0;)
+            done += n;
+    sceKernelClose(fd);
+    const int ok = data && done == size && write_save(data, (size_t)size);
+    free(data);
+    rs_log("ProsperoSkate: save db: %s is not ours to write (copied over FTP?): %s", RS_SAVE_DB_PATH, ok ? "taken over" : "NOT taken over");
+}
+
 // Same checks as ReSkate's verify(), plus the table count (`count` tables and metadata).
 int sdb_verify(const char *path, const char *kind, int count) {
     sqlite3 *db = open_db(path, SQLITE_OPEN_READWRITE);
@@ -467,10 +508,14 @@ static void *save_thread(void *arg) {
     int32_t fd = sceKernelOpen(RS_SAVE_DB_PATH, RS_O_RDONLY, 0);
     if (fd >= 0) {
         sceKernelClose(fd);
+        own_save();
         rs_log("OrbiSkate: save db: reopening %s (SQLite %s)", RS_SAVE_DB_PATH, sqlite3_libversion());
     } else {
         rs_log("OrbiSkate: save db: creating %s (SQLite %s)", RS_SAVE_DB_PATH, sqlite3_libversion());
-        if (!sdb_create(RS_SAVE_DB_PATH, RS_SAVE_TMP, "profile", RS_PROFILE_TABLES, RS_PROFILE_TABLE_COUNT, NULL)) {
+        const int starter = cfg_enabled("builtin_mods") && write_save(rs_starter, (size_t)(rs_starter_end - rs_starter));
+        if (starter)
+            rs_log("ProsperoSkate: save db: a new player: the starter save");
+        else if (!sdb_create(RS_SAVE_DB_PATH, RS_SAVE_TMP, "profile", RS_PROFILE_TABLES, RS_PROFILE_TABLE_COUNT, NULL)) {
             g_events_state = -1;
             return NULL;
         }

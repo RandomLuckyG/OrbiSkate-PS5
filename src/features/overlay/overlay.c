@@ -13,6 +13,8 @@
 #include "features/mods/live.h" // mods_status: the merge toast
 #include "features/multiplayer/nametags.h"
 #include "features/online/chat.h"
+#include "features/render/fps60.h"
+#include "features/render/frame_log.h"
 #include "features/profile/hub.h" // rs_hub_pause_menu_open: hide the HUD/nametags/chat over the game's pause menu
 #include "features/overlay/overlay.h"
 #include "features/overlay/ui.h"
@@ -38,13 +40,13 @@ int overlay_screen_black(void) { return g_screen_black; }
 
 static int32_t voreg_hook(int32_t handle, int32_t start, void *const *addrs, int32_t num, const OrbisVideoOutBufferAttribute *attr) {
     int32_t rc = g_orig_voreg(handle, start, addrs, num, attr);
-    rs_log("OrbiSkate: [+%lu ms] overlay: RegisterBuffers handle %d start %d num %d -> 0x%x", elapsed_ms(), handle, start, num, (unsigned)rc);
+    rs_log("ProsperoSkate: [+%lu ms] overlay: RegisterBuffers handle %d start %d num %d -> 0x%x", elapsed_ms(), handle, start, num, (unsigned)rc);
     if (rc == 0 && attr && addrs && num > 0 && start >= 0) {
-        rs_log("OrbiSkate: overlay:   attribute format 0x%x tmode %d aspect %d %ux%u pitch %u", (unsigned)attr->format, attr->tmode, attr->aspect,
+        rs_log("ProsperoSkate: overlay:   attribute format 0x%x tmode %d aspect %d %ux%u pitch %u", (unsigned)attr->format, attr->tmode, attr->aspect,
                attr->width, attr->height, attr->pixelPitch);
         for (int32_t i = 0; i < num && start + i < RS_OVERLAY_MAX_BUFFERS; i++) {
             g_buffers[start + i] = addrs[i];
-            rs_log("OrbiSkate: overlay:   buffer %d at %p", start + i, addrs[i]);
+            rs_log("ProsperoSkate: overlay:   buffer %d at %p", start + i, addrs[i]);
         }
         g_attr = *attr;
         g_buffer_count = start + num < RS_OVERLAY_MAX_BUFFERS ? start + num : RS_OVERLAY_MAX_BUFFERS;
@@ -178,16 +180,16 @@ static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
     static int last_mode = -1, last_gpu = -1;
     int best = 100000, second = 100000, best_mode = -1, best_gpu = -1;
     layout cand, bestl;
-    rs_log("OrbiSkate: overlay: tiling detection on %ux%u pitch %u tmode %d format 0x%x", g_attr.width, g_attr.height, g_attr.pixelPitch,
+    rs_log("ProsperoSkate: overlay: tiling detection on %ux%u pitch %u tmode %d format 0x%x", g_attr.width, g_attr.height, g_attr.pixelPitch,
            g_attr.tmode, (unsigned)g_attr.format);
     for (unsigned i = 0; i < sizeof(k_modes) / sizeof(k_modes[0]); i++)
         for (int gpu = 0; gpu < 2; gpu++) {
             if (!layout_init(&cand, k_modes[i].mode, gpu)) {
-                rs_log("OrbiSkate: overlay:   %s gpu %d: surface info failed", k_modes[i].name, gpu);
+                rs_log("ProsperoSkate: overlay:   %s gpu %d: surface info failed", k_modes[i].name, gpu);
                 continue;
             }
             int c = coherence(buf, &cand);
-            rs_log("OrbiSkate: overlay:   %s gpu %d: pitch %u size %lu near/far %d (per mille)", k_modes[i].name, gpu, cand.pitch,
+            rs_log("ProsperoSkate: overlay:   %s gpu %d: pitch %u size %lu near/far %d (per mille)", k_modes[i].name, gpu, cand.pitch,
                    (unsigned long)cand.size, c);
             if (c < 0)
                 continue;
@@ -208,10 +210,10 @@ static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
             g_layout = bestl;
             g_layout_gen++;
         }
-        rs_log("OrbiSkate: overlay: layout chosen: mode 0x%x gpu %d (near/far %d, next %d)", best_mode, best_gpu, best, second);
+        rs_log("ProsperoSkate: overlay: layout chosen: mode 0x%x gpu %d (near/far %d, next %d)", best_mode, best_gpu, best, second);
         return 1;
     }
-    rs_log("OrbiSkate: overlay: no clear layout yet (best %d, next %d, %s), will retry", best, second, clear ? "once" : "unclear");
+    rs_log("ProsperoSkate: overlay: no clear layout yet (best %d, next %d, %s), will retry", best, second, clear ? "once" : "unclear");
     return 0;
 }
 
@@ -277,7 +279,7 @@ static int build_order(void) {
         for (uint32_t k = 0; k < 64; k++) {
             uint64_t d = g_tile_off[k] - first;
             if (d >= 256 || d % 4 || (seen >> (d / 4) & 1)) {
-                rs_log("OrbiSkate: overlay: first tile is not a 256-byte block of distinct pixels (offset 0x%x from 0x%llx), panel not drawn", g_tile_off[k], (unsigned long long)first);
+                rs_log("ProsperoSkate: overlay: first tile is not a 256-byte block of distinct pixels (offset 0x%x from 0x%llx), panel not drawn", g_tile_off[k], (unsigned long long)first);
                 return 0;
             }
             seen |= 1ull << (d / 4);
@@ -289,19 +291,19 @@ static int build_order(void) {
                 uint64_t off = pixel_offset(&g_layout, x, y) - g_tile_pix[0] * 4ull;
                 if (off >= 0xffffffffull || pixel_offset(&g_layout, x + 7, y + 7) != off + g_tile_pix[63] * 4ull ||
                     pixel_offset(&g_layout, x + 3, y + 5) != off + g_tile_pix[43] * 4ull || pixel_offset(&g_layout, x + 6, y + 1) != off + g_tile_pix[14] * 4ull) {
-                    rs_log("OrbiSkate: overlay: tile (%u,%u) differs from the first one at offset 0x%llx, panel not drawn", tx, ty, (unsigned long long)off);
+                    rs_log("ProsperoSkate: overlay: tile (%u,%u) differs from the first one at offset 0x%llx, panel not drawn", tx, ty, (unsigned long long)off);
                     return 0;
                 }
                 g_tile_off[ty * tiles_x + tx] = (uint32_t)off;
             }
-        rs_log("OrbiSkate: overlay: in-tile order %u %u %u %u %u %u %u %u / %u %u %u %u %u %u %u %u", g_tile_pix[0], g_tile_pix[1], g_tile_pix[2], g_tile_pix[3],
+        rs_log("ProsperoSkate: overlay: in-tile order %u %u %u %u %u %u %u %u / %u %u %u %u %u %u %u %u", g_tile_pix[0], g_tile_pix[1], g_tile_pix[2], g_tile_pix[3],
                g_tile_pix[4], g_tile_pix[5], g_tile_pix[6], g_tile_pix[7], g_tile_pix[8], g_tile_pix[9], g_tile_pix[10], g_tile_pix[11], g_tile_pix[12],
                g_tile_pix[13], g_tile_pix[14], g_tile_pix[15]);
         free(g_runs);
         g_runs = NULL;
         g_run_n = 0;
         g_order_gen = g_layout_gen;
-        rs_log("OrbiSkate: [+%lu ms] overlay: panel x2 on %u tiles for layout 0x%x gpu %d", elapsed_ms(), tiles_x * tiles_y, g_layout.mode, g_layout.gpu);
+        rs_log("ProsperoSkate: [+%lu ms] overlay: panel x2 on %u tiles for layout 0x%x gpu %d", elapsed_ms(), tiles_x * tiles_y, g_layout.mode, g_layout.gpu);
         return 1;
     }
     for (uint32_t y = 0; y < RS_UI_H; y++)
@@ -325,7 +327,7 @@ static int build_order(void) {
         g_runs[g_run_n - 1].count++;
     }
     g_order_gen = g_layout_gen;
-    rs_log("OrbiSkate: [+%lu ms] overlay: panel blit order built (%u pixels, %u runs) for layout 0x%x gpu %d", elapsed_ms(), g_order_n, g_run_n,
+    rs_log("ProsperoSkate: [+%lu ms] overlay: panel blit order built (%u pixels, %u runs) for layout 0x%x gpu %d", elapsed_ms(), g_order_n, g_run_n,
            g_layout.mode, g_layout.gpu);
     return 1;
 }
@@ -418,7 +420,7 @@ static void tag_tiles(void) {
         for (int i = 0; i < 64 && g_intra_ok; i++)
             g_intra_ok = b != ~0ull && (int64_t)pixel_offset(&g_layout, k_tiles[t][0] + (i & 7), k_tiles[t][1] + (i >> 3)) - (int64_t)b == g_intra[i];
     }
-    rs_log("OrbiSkate: overlay: nametag tile offsets %s for layout 0x%x gpu %d", g_intra_ok ? "uniform (8x8 lookup)" : "NOT uniform (per pixel)",
+    rs_log("ProsperoSkate: overlay: nametag tile offsets %s for layout 0x%x gpu %d", g_intra_ok ? "uniform (8x8 lookup)" : "NOT uniform (per pixel)",
            g_layout.mode, g_layout.gpu);
 }
 
@@ -722,7 +724,7 @@ static void draw_chat(uint8_t *buf, int lift) {
     static int logged_rows, logged_top; // what the klog says about the panel, once per layout of the lines
     if (rows != logged_rows || top != logged_top) {
         logged_rows = rows, logged_top = top;
-        rs_log("OrbiSkate: overlay: chat %d line(s) at y %d..%d, %d px wide, display %dx%d", rows, top, top + rows * line,
+        rs_log("ProsperoSkate: overlay: chat %d line(s) at y %d..%d, %d px wide, display %dx%d", rows, top, top + rows * line,
                sh->width[0], W, H);
     }
     for (int s = 0; s < rows; s++) {
@@ -808,7 +810,7 @@ static void hud_ui(void) {
     if (perf_on) { // ReSkate perf_overlay.cpp's CLIENT / FRAMES lines, with this plugin's own tick on a line of its own
         snprintf(text[n++], RS_HUD_TEXT, "%.0f/s  %.1f ms, max %.1f, gap %.0f\tCLIENT", (double)perf.updates, (double)perf.game_ms,
                  (double)perf.game_max_ms, (double)perf.gap_max_ms);
-        snprintf(text[n++], RS_HUD_TEXT, "%.2f ms, max %.1f\tORBISKATE", (double)perf.own_ms, (double)perf.own_max_ms);
+        snprintf(text[n++], RS_HUD_TEXT, "%.2f ms, max %.1f\tPROSPEROSKATE", (double)perf.own_ms, (double)perf.own_max_ms);
         snprintf(text[n++], RS_HUD_TEXT, "%.0f/s, gap %.0f ms\tFRAMES", (double)g_flip_rate, (double)g_flip_gap_ms);
     }
     for (int i = 0; i < score_n; i++)
@@ -1074,7 +1076,7 @@ static void page_ui(void) {
     static int said_side;
     if (g_page_side != said_side) {
         said_side = g_page_side;
-        rs_log("OrbiSkate: [+%lu ms] pause tabs: Options menu depth %d (buttons)", elapsed_ms(), said_side);
+        rs_log("ProsperoSkate: [+%lu ms] pause tabs: Options menu depth %d (buttons)", elapsed_ms(), said_side);
     }
     if (g_page_side || g_page_covered)
         slot = -1;
@@ -1160,7 +1162,7 @@ static void band_build(void) {
     }
     g_band_ok = ok;
     g_band_gen = g_layout_gen;
-    rs_log("OrbiSkate: overlay: page band %s (%u tiles, %u runs, x%u/%u, display %ux%u) for layout 0x%x",
+    rs_log("ProsperoSkate: overlay: page band %s (%u tiles, %u runs, x%u/%u, display %ux%u) for layout 0x%x",
            ok ? "copied in address order" : "NOT tiled (pixel by pixel)", g_band_n, g_band_run_n, num, den, g_attr.width, g_attr.height, g_layout.mode);
 }
 
@@ -1264,7 +1266,7 @@ static void grab_build(int dw, int dh) {
             uint64_t off = pixel_offset(&g_layout, (uint32_t)(x * 8), (uint32_t)(y * 8));
             g_tile_base[y * cols + x] = off == ~0ull || off > 0xffffff00ull || off + span > g_layout.size ? 0xffffffffu : (uint32_t)off;
         }
-    rs_log("OrbiSkate: overlay: grab %dx%d from %ux%u, %d tiles, %s%s", dw, dh, g_attr.width, g_attr.height, cols * rows,
+    rs_log("ProsperoSkate: overlay: grab %dx%d from %ux%u, %d tiles, %s%s", dw, dh, g_attr.width, g_attr.height, cols * rows,
            g_tile_ok ? "8x8 tile lookup" : "unavailable (tile offsets not uniform)", g_tile_ok && g_grab_contig ? ", contiguous" : "");
 }
 
@@ -1371,7 +1373,7 @@ static void *ui_thread(void *arg) {
             g_disp = back; // convert() writes g_disp
             if (!convert(img)) {
                 if (!warned++)
-                    rs_log("OrbiSkate: overlay: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
+                    rs_log("ProsperoSkate: overlay: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
                 sceKernelUsleep(500 * 1000);
                 continue;
             }
@@ -1420,7 +1422,7 @@ static uintptr_t swapchain_read(int32_t *handle, uint32_t *count) {
     uint64_t dev = 0, sc = 0, vt = 0;
     if (!read_u64(g_base + ADDR_RENDER_DEVICE, &dev) || !read_u64(dev + ADDR_RENDER_DEVICE_SWAPCHAIN, &sc) || !read_u64(sc, &vt) ||
         vt != g_base + ADDR_SWAPCHAIN_VTABLE || !readable(sc, ADDR_SWAPCHAIN_VO_HANDLE + 4, NULL, NULL)) {
-        rs_log("OrbiSkate: overlay late: swap chain not found (device 0x%llx, swap chain 0x%llx, vtable 0x%llx)", (unsigned long long)dev,
+        rs_log("ProsperoSkate: overlay late: swap chain not found (device 0x%llx, swap chain 0x%llx, vtable 0x%llx)", (unsigned long long)dev,
                (unsigned long long)sc, (unsigned long long)vt);
         return 0;
     }
@@ -1428,7 +1430,7 @@ static uintptr_t swapchain_read(int32_t *handle, uint32_t *count) {
     *count = *(const volatile uint32_t *)(sc + ADDR_SWAPCHAIN_BUFFER_COUNT);
     g_sc_w = *(const volatile uint32_t *)(sc + ADDR_SWAPCHAIN_WIDTH);
     g_sc_h = *(const volatile uint32_t *)(sc + ADDR_SWAPCHAIN_HEIGHT);
-    rs_log("OrbiSkate: overlay late: swap chain 0x%llx, video-out handle 0x%x, %u buffers, %ux%u", (unsigned long long)sc, (unsigned)*handle,
+    rs_log("ProsperoSkate: overlay late: swap chain 0x%llx, video-out handle 0x%x, %u buffers, %ux%u", (unsigned long long)sc, (unsigned)*handle,
            *count, g_sc_w, g_sc_h);
     return (uintptr_t)sc;
 }
@@ -1509,20 +1511,20 @@ static int rt_adopt(uint32_t (*rt)[16], int n, int32_t handle) {
     const uint32_t *r = rt[0];
     for (int i = 1; i < n; i++)
         if (rt[i][1] != r[1] || rt[i][2] != r[2] || rt[i][4] != r[4] || rt[i][5] != r[5] || rt[i][15] != r[15]) {
-            rs_log("OrbiSkate: overlay late: render target %d is described differently from the first, not used", i);
+            rs_log("ProsperoSkate: overlay late: render target %d is described differently from the first, not used", i);
             return 0;
         }
     int32_t format = rt_format(r[4]);
     uint32_t pitch = ((r[1] & 0x7ff) + 1) * 8;
     int tm = (int)(r[5] & 0x1f);
     if (!format) {
-        rs_log("OrbiSkate: overlay late: colour format (info 0x%x) not drawable, not used", r[4]);
+        rs_log("ProsperoSkate: overlay late: colour format (info 0x%x) not drawable, not used", r[4]);
         return 0;
     }
     for (int i = 0; i < n; i++) {
         uint64_t addr = (uint64_t)rt[i][0] << 8;
         if (!readable(addr, 4, NULL, NULL) || !readable(addr + (uint64_t)pitch * g_sc_h * 4 - 4, 4, NULL, NULL)) {
-            rs_log("OrbiSkate: overlay late: buffer %d at 0x%llx is not mapped for the CPU, not used", i, (unsigned long long)addr);
+            rs_log("ProsperoSkate: overlay late: buffer %d at 0x%llx is not mapped for the CPU, not used", i, (unsigned long long)addr);
             return 0;
         }
     }
@@ -1535,46 +1537,46 @@ static int rt_adopt(uint32_t (*rt)[16], int n, int32_t handle) {
     g_late_tilemode = tm;
     g_buffer_count = n;
     __atomic_store_n(&g_vo_handle, handle, __ATOMIC_RELEASE);
-    rs_log("OrbiSkate: overlay late: using %d buffers (%p %p %p), %ux%u pitch %u format 0x%x tile mode %d, handle 0x%x", n, g_buffers[0],
+    rs_log("ProsperoSkate: overlay late: using %d buffers (%p %p %p), %ux%u pitch %u format 0x%x tile mode %d, handle 0x%x", n, g_buffers[0],
            g_buffers[1], n > 2 ? g_buffers[2] : NULL, g_sc_w, g_sc_h, pitch, (unsigned)format, tm, (unsigned)handle);
     return 1;
 }
 
 static int late_buffers(void) {
-    rs_log("OrbiSkate: overlay late: no RegisterBuffers call seen (plugin loaded after the game set up its display, as on a PS5)");
+    rs_log("ProsperoSkate: overlay late: no RegisterBuffers call seen (plugin loaded after the game set up its display, as on a PS5)");
     int32_t handle = -1;
     uint32_t count = 0;
     if (!swapchain_read(&handle, &count))
         return 0;
     if (count < 2 || count > RS_FLIP_SLOTS || g_sc_w < 640 || g_sc_w > 4096 || g_sc_h < 360 || g_sc_h > 2304) {
-        rs_log("OrbiSkate: overlay late: swap chain values not plausible, not used");
+        rs_log("ProsperoSkate: overlay late: swap chain values not plausible, not used");
         return 0;
     }
     static const uint8_t k_prologue[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x58};
     uintptr_t fn = g_base + ADDR_SWAPCHAIN_FLIP;
     if (!readable(fn, sizeof(k_prologue), NULL, NULL) || memcmp((const void *)fn, k_prologue, sizeof(k_prologue)) != 0) {
-        rs_log("OrbiSkate: overlay late: flip prologue at 0x%lx MISMATCH, not hooked", (unsigned long)fn);
+        rs_log("ProsperoSkate: overlay late: flip prologue at 0x%lx MISMATCH, not hooked", (unsigned long)fn);
         return 0;
     }
     g_flip_rec = 1;
     Detour_Construct(&g_flip_detour, DetourMode_x64);
     if (!Detour_DetourFunction(&g_flip_detour, (uint64_t)fn, (void *)flip_hook)) {
         g_flip_rec = 0;
-        rs_log("OrbiSkate: overlay late: flip detour failed");
+        rs_log("ProsperoSkate: overlay late: flip detour failed");
         return 0;
     }
     if (g_flip_detour.StubSize != sizeof(k_prologue) + 14) { // as install_logging_hook: whole instructions, the 17 checked bytes only
         g_flip_rec = 0;
-        rs_log("OrbiSkate: overlay late: flip detour displaced %zu bytes, not %zu, restoring", g_flip_detour.StubSize - 14, sizeof(k_prologue));
+        rs_log("ProsperoSkate: overlay late: flip detour displaced %zu bytes, not %zu, restoring", g_flip_detour.StubSize - 14, sizeof(k_prologue));
         Detour_RestoreFunction(&g_flip_detour);
         return 0;
     }
-    rs_log("OrbiSkate: overlay late: flip hooked at 0x%lx (displaced %zu bytes)", (unsigned long)fn, g_flip_detour.StubSize - 14);
+    rs_log("ProsperoSkate: overlay late: flip hooked at 0x%lx (displaced %zu bytes)", (unsigned long)fn, g_flip_detour.StubSize - 14);
     for (int i = 0; i < 100 && g_flip_rec; i++) // 120 flips: 2-4 s
         sceKernelUsleep(100 * 1000);
     g_flip_rec = 0; // the hook stays, only passing through
     sceKernelUsleep(50 * 1000);
-    rs_log("OrbiSkate: overlay late: %u flips seen, %u changed target, targets %p %p %p", g_flip_seen, g_flip_conflicts, g_flip_rt[0], g_flip_rt[1],
+    rs_log("ProsperoSkate: overlay late: %u flips seen, %u changed target, targets %p %p %p", g_flip_seen, g_flip_conflicts, g_flip_rt[0], g_flip_rt[1],
            g_flip_rt[2]);
     if (!g_flip_seen || !g_flip_sc)
         return 0;
@@ -1594,16 +1596,16 @@ static int late_buffers(void) {
             for (uint32_t k = 0; k < i; k++)
                 ok &= rt[i][0] != rt[k][0];
         if (ok) {
-            rs_log("OrbiSkate: overlay late: render targets found through the presented objects");
+            rs_log("ProsperoSkate: overlay late: render targets found through the presented objects");
             return rt_adopt(rt, (int)count, handle);
         }
     }
     // the swap chain's own render targets, in the order they are stored (PS5 run of 2026-10-30: three objects 0x1f0 apart at +0x80)
     int n = rt_search((uintptr_t)g_flip_sc, 0x500, rt, where, RS_FLIP_SLOTS);
     for (int i = 0; i < n; i++)
-        rs_log("OrbiSkate: overlay late: swap chain render target %d at %p base 0x%llx", i, (void *)where[i], (unsigned long long)rt[i][0] << 8);
+        rs_log("ProsperoSkate: overlay late: swap chain render target %d at %p base 0x%llx", i, (void *)where[i], (unsigned long long)rt[i][0] << 8);
     if (n != (int)count) {
-        rs_log("OrbiSkate: overlay late: %d render targets in the swap chain for %u buffers, not used", n, count);
+        rs_log("ProsperoSkate: overlay late: %d render targets in the swap chain for %u buffers, not used", n, count);
         return 0;
     }
     return rt_adopt(rt, n, handle);
@@ -1666,7 +1668,7 @@ static void pm4_walk(const char *label, const uint32_t *d, uint32_t bytes) {
     uint32_t n = bytes / 4, i = 0, pkts = 0, draws = 0, dispatches = 0;
     ops[0] = 0;
     if (!readable((uintptr_t)d, bytes ? bytes : 4, NULL, NULL)) {
-        rs_log("OrbiSkate: overlay gpu probe: %s %p (%u bytes) not readable", label, (const void *)d, bytes);
+        rs_log("ProsperoSkate: overlay gpu probe: %s %p (%u bytes) not readable", label, (const void *)d, bytes);
         return;
     }
     while (i < n) {
@@ -1689,7 +1691,7 @@ static void pm4_walk(const char *label, const uint32_t *d, uint32_t bytes) {
             o += (size_t)snprintf(ops + o, sizeof(ops) - o, " %02x", op);
         i += 1 + cnt;
     }
-    rs_log("OrbiSkate: overlay gpu probe: %s %p %u bytes, %u packets, %u draws, %u dispatches:%s", label, (const void *)d, bytes, pkts, draws,
+    rs_log("ProsperoSkate: overlay gpu probe: %s %p %u bytes, %u packets, %u draws, %u dispatches:%s", label, (const void *)d, bytes, pkts, draws,
            dispatches, ops);
 }
 
@@ -1703,7 +1705,7 @@ static int32_t submit_hook(uint32_t workload, uint32_t count, void *const dcb[],
     int set = g_live_set;
     g_submits++;
     if (g_gpu_probe && dcb && dcb_sz && (g_submits <= 3 || g_submits % 1800 == 0)) {
-        rs_log("OrbiSkate: overlay gpu probe: submit #%u workload %u, %u command buffers, ccb %s, video out %u, buffer %u, flip mode %u",
+        rs_log("ProsperoSkate: overlay gpu probe: submit #%u workload %u, %u command buffers, ccb %s, video out %u, buffer %u, flip mode %u",
                g_submits, workload, count, ccb ? "yes" : "none", vo, buf, mode);
         for (uint32_t i = 0; i < count && i < RS_GPU_MAX_DCBS; i++) {
             char label[24];
@@ -1711,7 +1713,7 @@ static int32_t submit_hook(uint32_t workload, uint32_t count, void *const dcb[],
             if (i + 2 >= count) // the last two in full (opcodes); the others by size
                 pm4_walk(label, (const uint32_t *)dcb[i], dcb_sz[i]);
             else
-                rs_log("OrbiSkate: overlay gpu probe: %s %p %u bytes", label, dcb[i], dcb_sz[i]);
+                rs_log("ProsperoSkate: overlay gpu probe: %s %p %u bytes", label, dcb[i], dcb_sz[i]);
         }
     }
     if (set >= 0 && dcb && dcb_sz && count >= 1 && count < RS_GPU_MAX_DCBS && buf < (uint32_t)g_buffer_count && g_buffers[buf] && g_run_n &&
@@ -1734,7 +1736,7 @@ static int32_t submit_hook(uint32_t workload, uint32_t count, void *const dcb[],
                 ccb = ccbs, ccb_sz = csizes;
             }
             if (g_injected < 3) { // what the game submits: the last command buffer must hold the flip
-                rs_log("OrbiSkate: overlay gpu: submit with %u command buffers, sizes %u %u .. last %u, buffer %u, ccb %s", count,
+                rs_log("ProsperoSkate: overlay gpu: submit with %u command buffers, sizes %u %u .. last %u, buffer %u, ccb %s", count,
                        dcb_sz[0], count > 1 ? dcb_sz[1] : 0, dcb_sz[at], buf, ccb ? "yes" : "none");
                 dump_bytes("gnm last dcb", (uintptr_t)dcb[at], dcb_sz[at] < 64 ? dcb_sz[at] : 64);
             }
@@ -1753,12 +1755,12 @@ static int gpu_alloc(void) {
     void *addr = NULL;
     int32_t rc = sceKernelAllocateDirectMemory(0, (off_t)sceKernelGetDirectMemorySize(), total, 0x10000, 3 /* WB_ONION */, &phys);
     if (rc != 0) {
-        rs_log("OrbiSkate: overlay gpu: direct memory allocation of %zu bytes failed (0x%x)", total, (unsigned)rc);
+        rs_log("ProsperoSkate: overlay gpu: direct memory allocation of %zu bytes failed (0x%x)", total, (unsigned)rc);
         return 0;
     }
     rc = sceKernelMapDirectMemory(&addr, total, 0x33 /* CPU and GPU read/write */, 0, phys, 0x10000);
     if (rc != 0 || !addr) {
-        rs_log("OrbiSkate: overlay gpu: mapping %zu bytes failed (0x%x)", total, (unsigned)rc);
+        rs_log("ProsperoSkate: overlay gpu: mapping %zu bytes failed (0x%x)", total, (unsigned)rc);
         return 0;
     }
     uint8_t *p = (uint8_t *)addr;
@@ -1767,7 +1769,7 @@ static int gpu_alloc(void) {
     for (int i = 0; i < RS_GPU_DCBS; i++, p += RS_GPU_DCB_BYTES)
         g_dcbs[i] = (uint32_t *)p;
     g_disp = g_sets[0];
-    rs_log("OrbiSkate: overlay gpu: %zu bytes of direct memory at %p (sets %p %p, command buffers %p)", total, addr, (void *)g_sets[0], (void *)g_sets[1],
+    rs_log("ProsperoSkate: overlay gpu: %zu bytes of direct memory at %p (sets %p %p, command buffers %p)", total, addr, (void *)g_sets[0], (void *)g_sets[1],
            (void *)g_dcbs[0]);
     return 1;
 }
@@ -1785,7 +1787,7 @@ static void *find_gnm_symbol(const char *symbol) {
             continue;
         void *at = NULL;
         int32_t rc = sceKernelDlsym(handles[i], symbol, &at);
-        rs_log("OrbiSkate: overlay gpu: module '%s' %s -> %p (0x%x)", info.name, symbol, at, (unsigned)rc);
+        rs_log("ProsperoSkate: overlay gpu: module '%s' %s -> %p (0x%x)", info.name, symbol, at, (unsigned)rc);
         return rc == 0 ? at : NULL;
     }
     // The module list holds the eboot only (run of 2026-10-22). Loading an already loaded module returns its handle.
@@ -1794,7 +1796,7 @@ static void *find_gnm_symbol(const char *symbol) {
         int32_t handle = (int32_t)sceKernelLoadStartModule(names[i], 0, NULL, 0, NULL, NULL);
         void *at = NULL;
         int32_t rc = handle > 0 ? sceKernelDlsym(handle, symbol, &at) : handle;
-        rs_log("OrbiSkate: overlay gpu: LoadStartModule('%s') -> handle %d, %s -> %p (0x%x), %zu modules in the list", names[i], handle, symbol, at,
+        rs_log("ProsperoSkate: overlay gpu: LoadStartModule('%s') -> handle %d, %s -> %p (0x%x), %zu modules in the list", names[i], handle, symbol, at,
                (unsigned)rc, count);
         if (rc == 0 && at)
             return at;
@@ -1807,7 +1809,7 @@ static int g_gpu_mem_ok;
 static void gpu_init(void) {
     g_gpu_probe = !cfg_enabled("gpu_overlay") && cfg_enabled("gpu_submit_probe");
     if (!cfg_enabled("gpu_overlay")) {
-        rs_log("OrbiSkate: overlay gpu: disabled (gpu_overlay=0), CPU path");
+        rs_log("ProsperoSkate: overlay gpu: disabled (gpu_overlay=0), CPU path");
         return;
     }
     g_gpu_mem_ok = gpu_alloc();
@@ -1823,11 +1825,11 @@ static void gpu_hook(void) {
     Detour_Construct(&g_submit_detour, DetourMode_x64);
     void *stub = Detour_DetourFunction(&g_submit_detour, (uint64_t)fn, (void *)submit_hook);
     if (!stub) {
-        rs_log("OrbiSkate: overlay gpu: Detour_DetourFunction failed, CPU path");
+        rs_log("ProsperoSkate: overlay gpu: Detour_DetourFunction failed, CPU path");
         return;
     }
     dump_bytes("gnm submit (trampoline)", (uintptr_t)stub, g_submit_detour.StubSize);
-    rs_log("OrbiSkate: overlay gpu: submit hooked at %p (hook %p, stub %p, displaced %zu bytes)", fn, (void *)submit_hook, stub,
+    rs_log("ProsperoSkate: overlay gpu: submit hooked at %p (hook %p, stub %p, displaced %zu bytes)", fn, (void *)submit_hook, stub,
            g_submit_detour.StubSize - 14);
     g_gpu_active = !g_gpu_probe; // probe: the CPU path keeps drawing
 }
@@ -1848,7 +1850,7 @@ static void gpu_update(uint32_t flips) {
         const uint32_t *img = rs_ui_frame();
         g_disp = g_sets[0];
         if (!convert(img)) {
-            rs_log("OrbiSkate: overlay gpu: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
+            rs_log("ProsperoSkate: overlay gpu: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
             return;
         }
         converted_serial = rs_ui_serial();
@@ -1882,13 +1884,13 @@ static void *overlay_thread(void *arg) {
         sceKernelUsleep(500 * 1000);
     // Only on a late load: a PS4 that missed the call for another reason keeps the old behaviour (no flip hook on running code).
     if (g_vo_handle < 0 && !(late && late_buffers())) {
-        rs_log("OrbiSkate: overlay: no RegisterBuffers call seen and no display buffers found, giving up");
+        rs_log("ProsperoSkate: overlay: no RegisterBuffers call seen and no display buffers found, giving up");
         return NULL;
     }
     OrbisKernelEqueue eq;
     int32_t rc = sceKernelCreateEqueue(&eq, "orbiskate_overlay");
     int32_t rc2 = rc == 0 ? sceVideoOutAddFlipEvent(eq, g_vo_handle, NULL) : rc;
-    rs_log("OrbiSkate: overlay: equeue 0x%x, AddFlipEvent(handle %d) 0x%x", (unsigned)rc, g_vo_handle, (unsigned)rc2);
+    rs_log("ProsperoSkate: overlay: equeue 0x%x, AddFlipEvent(handle %d) 0x%x", (unsigned)rc, g_vo_handle, (unsigned)rc2);
     if (rc2 != 0)
         return NULL;
     uint32_t flips = 0, shown = 0, tries = 0, gpu_tries = 0;
@@ -1910,6 +1912,8 @@ static void *overlay_thread(void *arg) {
         if (sceVideoOutGetFlipStatus(g_vo_handle, &st) != 0)
             continue;
         flips++;
+        frame_log_flip(st.num, st.ptime);
+        fps60_flip(st.num);
         uint64_t now = sceKernelGetProcessTime();
         // ponytail: the gap is seen from this thread's wake-ups (flip events may come grouped), close enough for a HUD
         if (last_flip_us && now - last_flip_us > flip_gap_us)
@@ -1960,14 +1964,14 @@ static void *overlay_thread(void *arg) {
                     g_layout_gen++;
                 if (neo && !g_layout.neo4k)
                     g_detected = 0; // that guess is only validated on a base PS4: let the picture choose (the 4K layout is solved, pixel_offset)
-                rs_log("OrbiSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
+                rs_log("ProsperoSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
                        sceKernelIsNeoMode(), g_attr.width, g_attr.height, g_attr.pixelPitch);
             } else if (!dumped && flips >= 300 && overlay_menu_open() && g_world_ready && cfg_enabled("display_dump")) {
                 // Raw display dump, once per boot, at the first menu opening in a scene with detail (a loading screen would be useless), whatever the
                 // resolution: for working a display layout out offline (the PS4 Pro 4K one was solved this way, 2026-10-27). One file per size.
                 dumped = 1;
                 char path[96];
-                snprintf(path, sizeof(path), "/data/OrbiSkate/display_dump_%ux%u.raw", g_attr.width, g_attr.height);
+                snprintf(path, sizeof(path), "/data/ProsperoSkate/display_dump_%ux%u.raw", g_attr.width, g_attr.height);
                 int32_t fd = sceKernelOpen(path, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
                 size_t total = (size_t)g_attr.pixelPitch * g_attr.height * 4, done = 0;
                 while (fd >= 0 && done < total) {
@@ -1978,7 +1982,7 @@ static void *overlay_thread(void *arg) {
                 }
                 if (fd >= 0)
                     sceKernelClose(fd);
-                rs_log("OrbiSkate: overlay: raw display dump %zu of %zu bytes to %s (fd %d), %ux%u pitch %u format 0x%x tmode %d neo %d", done, total, path, fd,
+                rs_log("ProsperoSkate: overlay: raw display dump %zu of %zu bytes to %s (fd %d), %ux%u pitch %u format 0x%x tmode %d neo %d", done, total, path, fd,
                        g_attr.width, g_attr.height, g_attr.pixelPitch, (unsigned)g_attr.format, (int)g_attr.tmode, (int)sceKernelIsNeoMode());
             } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 120) { // check it once the picture has detail
                 tries++;
@@ -2003,7 +2007,7 @@ static void *overlay_thread(void *arg) {
                 worst_us = dt;
             total_us += dt;
             if (shown++ < 3 || flips % 600 == 0) {
-                rs_log("OrbiSkate: overlay: flip #%u (%.1f fps) current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us, gpu submits %u injected %u, late %u worst gap %lu us", flips,
+                rs_log("ProsperoSkate: overlay: flip #%u (%.1f fps) current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us, gpu submits %u injected %u, late %u worst gap %lu us", flips,
                        (double)g_flip_rate, cur, st.numGpuFlipPending, st.numFlipPending, shown, (unsigned long)(total_us / 600), (unsigned long)worst_us, g_submits,
                        g_injected, late_flips, (unsigned long)late_us);
                 late_flips = 0, late_us = 0;
@@ -2017,13 +2021,13 @@ static void *overlay_thread(void *arg) {
 void hook_overlay(void) {
     if (!hook_got_import("overlay_got", "overlay_probe", "vo_register_buffers_plt", (void *)voreg_hook, (void **)&g_orig_voreg))
         return;
-    rs_log("OrbiSkate: overlay: RegisterBuffers hooked (original %p)", (void *)g_orig_voreg);
+    rs_log("ProsperoSkate: overlay: RegisterBuffers hooked (original %p)", (void *)g_orig_voreg);
     hook_overlay_pad();
     gpu_init();
     if (!rs_thread_start(overlay_thread, NULL, 256 * 1024, "orbiskate_overlay"))
-        rs_log("OrbiSkate: overlay: cannot start the thread");
+        rs_log("ProsperoSkate: overlay: cannot start the thread");
     else if (!rs_thread_start(ui_thread, NULL, 512 * 1024, "orbiskate_ui"))
-        rs_log("OrbiSkate: overlay: cannot start the UI thread");
+        rs_log("ProsperoSkate: overlay: cannot start the UI thread");
 }
 
 #else

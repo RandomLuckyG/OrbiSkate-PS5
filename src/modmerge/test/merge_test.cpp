@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host check of the PS4 mod merge (src/modmerge/vfs/merge.cpp) on the console's own files, read over GoldHEN's FTP:
-// /app0/Data from the game's sandbox, the mods from /data/OrbiSkateMods. `mirror` holds a copy of the mods folder
+// /app0/Data from the game's sandbox, the mods from /data/ProsperoSkateMods. `mirror` holds a copy of the mods folder
 // with at least mods.json and the mods' .toc files (directories are walked locally); a file missing there is read from
 // the console. Oodle is ooz's (tools/ooz/libooz.so). The patch written to `out` is then read back: every bundle that
 // points into a patch archive must have its manifest there, each entry's sha1 that of its stored bytes, and each
 // merged EBX must read.
 // REUSE=<an earlier OUT> (environment) moves the custom maps that read the same from there.
+// NO_LINK=1 refuses hard links, as the PS5 does. DIGEST=<file> writes a line per bundle and TOC of the patch: what it
+// lists, with the decoded bytes' sha1 in place of where and how they are stored, to compare two versions of the merge.
 // DATA=<dir> reads the game's files from a local copy instead (layout.toc and Gen4b/ TOCs; what it lacks, such as
 // the cas files, fails to read).
 //   make modmerge-merge-test MIRROR=<dir> OUT=<empty dir> [PS4_IP=...] [DATA=<dir>]
@@ -26,7 +28,9 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <algorithm>
 #include <chrono>
+#include <tuple>
 #include <mutex>
 #include <thread>
 #include <unistd.h>
@@ -55,9 +59,11 @@ static unsigned long long env_mib(const char *name, unsigned long long otherwise
 // Big blocks the heap took are listed, so their free is counted there.
 static void *g_big_in_heap[256];
 static std::mutex g_big_lock;
+static bool g_no_limit = false; // the check after the merge is not the console's
 static int place(std::size_t n) {
-    static const unsigned long long flex = env_mib("SIM_FLEX", 0), heap = env_mib("SIM_HEAP", 96);
+    static const unsigned long long sim_flex = env_mib("SIM_FLEX", 0), heap = env_mib("SIM_HEAP", 96);
     const bool big_block = n >= (4u << 20);
+    const auto flex = g_no_limit ? 0 : sim_flex;
     if (!flex) return big_block;
     const auto arenas = [&](unsigned long long small) { return small > heap ? (small - heap + (16u << 20) - 1) / (16u << 20) * (16u << 20) : 0; };
     const unsigned long long small = g_in_use, big = g_big;
@@ -190,7 +196,7 @@ static std::string g_mirror, g_ftp;
 
 static std::string remote(const std::string &path) {
     if (path.rfind("/app0/", 0) == 0) return g_ftp + "/mnt/sandbox/CUSA37423_000" + path;
-    if (path.rfind(g_mirror, 0) == 0) return g_ftp + "/data/OrbiSkateMods" + path.substr(g_mirror.size());
+    if (path.rfind(g_mirror, 0) == 0) return g_ftp + "/data/ProsperoSkateMods" + path.substr(g_mirror.size());
     return {};
 }
 
@@ -274,6 +280,7 @@ bool mm::file_exists(const std::string &path) {
 
 bool mm::hard_link(const std::string &from, const std::string &to) { // a mod read over FTP has no local file: refused, copied
     std::error_code ec;
+    if (std::getenv("NO_LINK")) return false;
     fs::create_hard_link(from, to, ec);
     return !ec;
 }
@@ -295,7 +302,15 @@ void mm::remove_tree(const std::string &path) {
     fs::remove_all(path, ec);
 }
 
+static unsigned long long g_appends = 0, g_appended = 0;
 void mm::append_file(const std::string &path, std::span<const std::byte> data) {
+    // FAIL_WRITE=<n>: the nth append fails, half written, as a full disk does
+    static const auto fail = std::getenv("FAIL_WRITE") ? std::strtoull(std::getenv("FAIL_WRITE"), nullptr, 10) : 0;
+    ++g_appends, g_appended += data.size();
+    if (g_appends == fail) {
+        std::ofstream(path, std::ios::binary | std::ios::app).write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size() / 2));
+        throw std::runtime_error("cannot write " + path + " (FAIL_WRITE)");
+    }
     std::ofstream out(path, std::ios::binary | std::ios::app);
     out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
     if (!out) throw std::runtime_error("cannot write " + path);
@@ -312,6 +327,24 @@ static std::int64_t ooz(const void *a, std::int64_t b, void *c, std::int64_t d, 
 
 // Every bundle of the written TOCs that points into the patch.
 static int check(const std::string &out) {
+    std::FILE *digest = std::getenv("DIGEST") ? std::fopen(std::getenv("DIGEST"), "w") : nullptr;
+    struct Read { // each stored file is read and decoded once, however many bundles list it
+        fb::Sha1 stored, decoded;
+        std::size_t size;
+        bool ebx; // read as a document
+    };
+    std::map<std::tuple<fb::CasIdentifier, std::uint32_t, std::uint32_t>, Read> seen;
+    const auto hex = [](const fb::Sha1 &h) {
+        std::string s;
+        char x[3];
+        for (const auto b : h.bytes) std::snprintf(x, sizeof x, "%02x", std::to_integer<unsigned>(b)), s += x;
+        return s;
+    };
+    const auto text_sha = [&](const std::string &t) { return hex(mm::vfs::sha1({reinterpret_cast<const std::byte *>(t.data()), t.size()})); };
+    const auto place_of = [](const fb::BundleFileInfo &f) {
+        return "game " + std::to_string(f.location.installChunk) + " " + std::to_string(f.location.archive) + " " +
+               std::to_string(f.offset) + " " + std::to_string(f.size);
+    };
     int failed = 0, bundles = 0, ebx = 0, resources = 0, chunks = 0, toc_chunks = 0;
     // install chunk -> its package folder, from the written layout.toc (persistentIndex and name)
     std::map<std::uint32_t, std::string> dirs;
@@ -367,32 +400,69 @@ static int check(const std::string &out) {
                                 meta.children.size(), m.chunks.size());
                 }
             }
+            std::string lists[3]; // EBX, resources, chunks
             for (std::size_t k = 0; k < assets.size(); ++k) {
                 const auto &f = region.files[at + k];
-                if (!f.location.patch) continue;
                 const auto &a = *assets[k];
-                const auto stored = archive_of(f);
-                const auto bytes = fb::decode_cas(stored);
+                auto &line = lists[static_cast<int>(a.kind)];
+                line += (a.kind == fb::AssetKind::chunk ? a.guid.string() : a.name) + " " + std::to_string(a.originalSize) + " " + std::to_string(a.logicalOffset) + " " +
+                        std::to_string(a.logicalSize) + " " + std::to_string(a.resourceId) + " " + std::to_string(a.resourceType) + " ";
+                line.append(reinterpret_cast<const char *>(a.resourceMeta.data()), a.resourceMeta.size());
+                if (!f.location.patch) {
+                    line += place_of(f) + " " + hex(a.sha1) + "\n";
+                    continue;
+                }
+                auto [s, first] = seen.try_emplace({f.location, f.offset, f.size});
+                auto &got = s->second;
+                if (first || (a.kind == fb::AssetKind::ebx && !got.ebx)) {
+                    const auto stored = archive_of(f);
+                    const auto bytes = fb::decode_cas(stored);
+                    got = {mm::vfs::sha1(stored), mm::vfs::sha1(bytes), bytes.size(), a.kind == fb::AssetKind::ebx};
+                    if (got.ebx) (void)fb::ebx::read_document(bytes);
+                }
                 // A music mod's manifest holds the sha1 of the decoded bytes (its *_nwa resources): the file is sound.
-                const bool hash = mm::vfs::sha1(stored) == a.sha1 || mm::vfs::sha1(bytes) == a.sha1;
-                bool ok = hash && bytes.size() == a.originalSize;
-                if (a.kind == fb::AssetKind::ebx) (void)fb::ebx::read_document(bytes), ++ebx;
+                const bool hash = got.stored == a.sha1 || got.decoded == a.sha1;
+                line += "patch " + hex(got.decoded) + "\n";
+                bool ok = hash && got.size == a.originalSize;
+                if (a.kind == fb::AssetKind::ebx) ++ebx;
                 else if (a.kind == fb::AssetKind::resource) ++resources;
-                else ++chunks, ok = ok && a.logicalSize == bytes.size();
+                else ++chunks, ok = ok && a.logicalSize == got.size;
                 if (!ok) {
                     ++failed;
                     std::printf("%s %s: sha1 %s, size %zu against %llu, logical %llu\n", rel.c_str(), a.name.c_str(),
-                                hash ? "ok" : "differs", bytes.size(),
+                                hash ? "ok" : "differs", got.size,
                                 (unsigned long long)a.originalSize, (unsigned long long)a.logicalSize);
                 }
             }
+            if (digest)
+                std::fprintf(digest, "%s %s ebx %zu %s res %zu %s chunks %zu %s meta %s\n", rel.c_str(), b.name.c_str(), m.ebx.size(),
+                             text_sha(lists[0]).c_str(), m.resources.size(), text_sha(lists[1]).c_str(), m.chunks.size(),
+                             text_sha(lists[2]).c_str(), hex(mm::vfs::sha1(m.chunkMetadata)).c_str());
         }
+        std::vector<std::string> toc_lines;
         for (const auto &c : toc.chunks) {
-            if (!c.location.patch || c.removed) continue;
+            const auto name = c.guid.string() + (c.removed ? " removed " : " ");
+            if (!c.location.patch || c.removed) {
+                toc_lines.push_back(name + place_of({c.location, c.offset, c.size}) + "\n");
+                continue;
+            }
             ++toc_chunks;
-            (void)fb::decode_cas(archive_of_toc(c));
+            auto [s, first] = seen.try_emplace({c.location, c.offset, c.size});
+            if (first) {
+                const auto stored = archive_of_toc(c);
+                const auto bytes = fb::decode_cas(stored);
+                s->second = {mm::vfs::sha1(stored), mm::vfs::sha1(bytes), bytes.size(), false};
+            }
+            toc_lines.push_back(name + hex(s->second.decoded) + "\n");
+        }
+        if (digest) {
+            std::sort(toc_lines.begin(), toc_lines.end());
+            std::string all;
+            for (const auto &l : toc_lines) all += l;
+            std::fprintf(digest, "%s TOC %zu bundles, %zu chunks %s\n", rel.c_str(), toc.bundles.size(), toc.chunks.size(), text_sha(all).c_str());
         }
     }
+    if (digest) std::fclose(digest);
     std::printf("check: %d bundles in the patch, %d EBX, %d resources, %d chunks and %d TOC chunks read back, %d failed\n",
                 bundles, ebx, resources, chunks, toc_chunks, failed);
     return failed;
@@ -444,6 +514,8 @@ int main(int argc, char **argv) {
         print_profile();
         if (g_refused) std::printf("SIM %llu allocations refused\n", g_refused.load());
         std::printf("merge heap peak: %llu MiB small blocks, %llu MiB with the big ones\n", g_peak.load() >> 20, g_all_peak.load() >> 20);
+        std::printf("appends: %llu writes, %llu MiB\n", g_appends, g_appended >> 20);
+        g_no_limit = true;
         return check(argv[2]) != 0;
     } catch (const std::exception &e) {
         std::printf("merge failed: %s\n", e.what());

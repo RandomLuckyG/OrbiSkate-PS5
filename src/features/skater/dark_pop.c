@@ -29,10 +29,27 @@ static const CtxBit kBail[] = {{ADDR_CTX_WORD_A, 15}, {ADDR_CTX_WORD_A, 46}, {AD
                                {ADDR_CTX_WORD_C, 10}, {ADDR_CTX_WORD_E, 8},  {ADDR_CTX_WORD_E, 27}};
 
 // Game thread only (the selector hook), apart from the menu reading the status.
-static int g_airborne, g_armed, g_need_release, g_raised_a, g_raised_b, g_live, g_board_ok;
+static int g_on_board, g_airborne, g_armed, g_need_release, g_raised_a, g_raised_b, g_live, g_board_ok;
 static unsigned g_live_ticks, g_guard;
 static float g_board_up;
 static uint64_t g_routes, g_pops, g_selector;
+
+// The game raises the dismount bit (word E bit 8) for a fall too (a wall hit in the air: 201 -> 504 with the bit up, 2026-12-31), so the
+// bit alone does not say that the player steps off: their button must have been down a moment before.
+enum { kDismountMs = 1000 };
+static unsigned long g_step_off_ms; // when Triangle was last seen down, 0 never
+static int stepping_off(void) { return g_step_off_ms && elapsed_ms() - g_step_off_ms <= kDismountMs; }
+// Triangle also gets on the board: a press that began off it is not a wish to step off, until it is let go.
+static void step_off_watch(uint32_t current) {
+    static int s_used;
+    const int down = (overlay_pad_raw() & ORBIS_PAD_BUTTON_TRIANGLE) != 0, off_board = current >= 500 && current < 600;
+    if (off_board)
+        s_used = down, g_step_off_ms = 0;
+    else if (!down)
+        s_used = 0;
+    else if (!s_used)
+        g_step_off_ms = elapsed_ms();
+}
 
 // ponytail: the first selector that arms owns Dark Pop until its pop is over (no local-skater check, as no_bail.c);
 // fine offline, add the owner check with multiplayer.
@@ -66,6 +83,7 @@ static int board_up(uint64_t selector, float *up) {
 static void reset(void) { g_armed = g_live = 0, g_guard = 0; }
 
 void rs_dark_pop_before(uint64_t selector, uint32_t current) {
+    step_off_watch(current);
     g_raised_a = g_raised_b = 0;
     if (!cfg_enabled("dark_pop")) {
         reset();
@@ -164,19 +182,37 @@ void rs_no_bail_clear_context(uint64_t ctx) {
     // The collision words (A46.., C10) also steer on the ground: cleared only in the air states 200..299, where the falls start (user report: left stick dead).
     for (size_t i = 0; i < sizeof(kBail) / sizeof(kBail[0]); i++) {
         int request = (kBail[i].word == ADDR_CTX_WORD_A && kBail[i].bit == 15) || (kBail[i].word == ADDR_CTX_WORD_E && kBail[i].bit == 27);
-        if ((request || g_airborne) && !(kBail[i].word == ADDR_CTX_WORD_E && kBail[i].bit == 8))
+        int dismount = kBail[i].word == ADDR_CTX_WORD_E && kBail[i].bit == 8;
+        if (dismount && g_on_board && !stepping_off() && test_bit(ctx, kBail[i])) {
+            static unsigned s_logged;
+            if (s_logged++ < 20)
+                rs_log("ProsperoSkate: [+%lu ms] no_bail: fall request dropped (%s, Triangle not pressed)", elapsed_ms(), g_airborne ? "air" : "ground");
+            clear_bit(ctx, kBail[i]);
+        } else if ((request || g_airborne) && !dismount)
             clear_bit(ctx, kBail[i]);
     }
 }
 
-// The player's own dismount request (word E bit 8), kept by the clears above: a 504 chosen without it is a fall, not the player stepping off.
+// The player's own dismount: the request (word E bit 8) and their button. A 504 chosen without both is a fall, not the player stepping off.
 int rs_no_bail_dismounting(uint64_t selector) {
     uint64_t ctx = 0;
-    return read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx) && ctx && readable(ctx, 0x2000, NULL, NULL) && test_bit(ctx, (CtxBit){ADDR_CTX_WORD_E, 8});
+    return stepping_off() && read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx) && ctx && readable(ctx, 0x2000, NULL, NULL) && test_bit(ctx, (CtxBit){ADDR_CTX_WORD_E, 8});
+}
+
+// The three packed words the selector reads, for the log: which request made the game choose a fall.
+void rs_no_bail_words(uint64_t selector, uint64_t out[3]) {
+    uint64_t ctx = 0;
+    out[0] = out[1] = out[2] = 0;
+    if (!read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx) || !ctx || !readable(ctx, 0x2000, NULL, NULL))
+        return;
+    memcpy(&out[0], (const void *)(ctx + ADDR_CTX_WORD_A), 8);
+    memcpy(&out[1], (const void *)(ctx + ADDR_CTX_WORD_C), 8);
+    memcpy(&out[2], (const void *)(ctx + ADDR_CTX_WORD_E), 8);
 }
 
 void rs_no_bail_clear_requests(uint64_t selector, uint32_t current) {
     uint64_t ctx = 0;
+    g_on_board = current >= 100 && current < 500; // the dismount bit alone makes the selector choose 504 there (IDA 0x86d434f)
     g_airborne = (current >= kAir && current < kWipeout) || (current >= 400 && current < 500); // air, and the grinds (400s: the bail from a grind needs the collision words too)
     if (read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx))
         rs_no_bail_clear_context(ctx);
@@ -194,4 +230,5 @@ void rs_dark_pop_status(RsDarkPopStatus *out) { memset(out, 0, sizeof(*out)); }
 void rs_no_bail_clear_requests(uint64_t selector, uint32_t current) { (void)selector, (void)current; }
 void rs_no_bail_clear_context(uint64_t ctx) { (void)ctx; }
 int rs_no_bail_dismounting(uint64_t selector) { return (void)selector, 0; }
+void rs_no_bail_words(uint64_t selector, uint64_t out[3]) { (void)selector, out[0] = out[1] = out[2] = 0; }
 #endif

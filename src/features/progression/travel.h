@@ -14,3 +14,4 @@ const char *travel_destination_mod(int index); // a custom map's mod folder (its
 int travel_queue_destination(int index); // 0 if refused (one already queued, or a session guest: session_map.c)
 int travel_level_index(const char *asset);
 int travel_is_custom_map(const char *asset); // 1: a mod's map (levels.txt)
+uint32_t travel_custom_mesh_kb(const char *asset);

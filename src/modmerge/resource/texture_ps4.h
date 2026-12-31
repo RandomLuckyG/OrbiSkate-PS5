@@ -28,6 +28,10 @@ struct Ps4Data {
 // part starts at a mip) to the last one. Throws when no mip starts there or the data does not end with the last mip.
 [[nodiscard]] Ps4Data to_ps4(std::span<const std::byte> header, std::span<const std::byte> data, std::uint64_t pcOffset = 0);
 
+// The same from the chunk as stored (CAS blocks), decoded as it goes: a 45 MiB texture and its converted copy did not fit
+// the console's merge together. `data` has room for its own encoding (encode_cas_in_place).
+[[nodiscard]] Ps4Data to_ps4_stored(std::span<const std::byte> header, std::span<const std::byte> stored, std::uint64_t pcOffset = 0);
+
 // A game texture's mip as RGBA (red in the lowest byte), the way to_ps4 laid it out, undone: the smallest mip whose
 // longer side still covers `side` (mip 0 when none does), else the nearest one `data` holds whole. `data` starts
 // `offset` bytes into the PS4 chunk (header sizes are the PS4 ones). Only BC1, BC2, BC3 and BC7; throws otherwise or

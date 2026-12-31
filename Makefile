@@ -44,9 +44,11 @@ MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmer
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 # The readers of a mod's own files (music playlists): C++ with the merge's runtime (MMFLAGS).
 FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music)
+# The physics tuning (features/skater/tuning.cpp); Skate 3's numbers from the submodule.
+TUNING   := $(OBJDIR)/features/skater/tuning.o $(OBJDIR)/features/skater/tuning_classes.o
 OBJS     += $(FEAT_MM)
 # ReSkate's plugin host on the console (features/plugins/): its Environment and Game, built with ReSkate's flags.
-PLUGIN_PS4 := $(patsubst %,$(OBJDIR)/features/plugins/%.o,host_ps4 game_ps4)
+PLUGIN_PS4 := $(patsubst %,$(OBJDIR)/features/plugins/%.o,host_ps4 game_ps4) $(TUNING)
 OBJS     += $(PLUGIN_PS4)
 # reskate.audio's WAVE decoder, ReSkate's own (Extension/Plugins/plugin_wave.cpp), built from the submodule.
 OBJS     += $(OBJDIR)/plugin_wave.o
@@ -90,6 +92,10 @@ CFLAGS   := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wextra
 LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
+# TEST=1: a build that takes test commands from /data/ProsperoSkate/go.txt (features/progression/travel.c). Never for a release.
+ifdef TEST
+CFLAGS   += -DRS_TEST_COMMANDS
+endif
 
 .PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test modmerge-shader-state-test modmerge-levels-test
 all: $(BUILD)/$(NAME).prx

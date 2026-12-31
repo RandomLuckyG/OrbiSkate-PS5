@@ -6,7 +6,7 @@
 // BUILD > PARK EDITOR (park_editor=1): ReSkate's Extension/Objects/ParkEditor, first stage. Edits the saved objects of the
 // current map from the controller: select, move, rotate, snap, duplicate at the skater, delete, undo. Each edit is a server
 // delete then a server create of the object (placements_edit), not ReSkate's native move. Offline only. Sets can be named and kept
-// as files (/data/OrbiSkate/object_sets/<name>.set); AT VIEW picks by the camera centre ray (notes/re/objects_park_editor.md).
+// as files (/data/ProsperoSkate/object_sets/<name>.set); AT VIEW picks by the camera centre ray (notes/re/objects_park_editor.md).
 
 enum {
     PARK_EDIT_SELECT,    // id
@@ -20,7 +20,7 @@ enum {
     PARK_EDIT_UNDO,
     PARK_EDIT_SET_SAVE,  // a: radius (m) around the selected object, relative to it; named (park_editor_request_set) = also a file
     PARK_EDIT_SET_PLACE, // the set in memory, its anchor at the skater's feet, one object per tick
-    PARK_EDIT_SET_LOAD,  // name: the file /data/OrbiSkate/object_sets/<name>.set becomes the set in memory
+    PARK_EDIT_SET_LOAD,  // name: the file /data/ProsperoSkate/object_sets/<name>.set becomes the set in memory
     PARK_EDIT_SET_DELETE, // name: remove that file
     PARK_EDIT_PICK,      // the object whose origin is nearest the view's centre ray (the origin is not the whole object)
 };

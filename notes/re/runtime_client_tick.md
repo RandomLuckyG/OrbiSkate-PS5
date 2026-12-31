@@ -891,3 +891,24 @@ render items of the first kind are never removed, and the exit waits for them.
 
 San Van (`BAM_LevelRoot`) -> `DingoLevel_SDM/DingoLevel_SDM_INT_001` -> San Van, picked by the user in one game run: client
 state 14 -> 13 both times, no restart. The hang (the render wait count staying above 0) shows only when a custom map is left.
+
+## The exit hang is not a matter of memory (2026-12-31, on the console, `map_restart=0`, pictures)
+
+Mirage -> San Van from the menu, still the loading card after 60 s: with 8 GiB off (pool setting on), and with 8 GiB on and
+`mesh_pool=0 mesh_lod=0`. It hung in 1.2.0 already, before the 8 GiB, the pool and `path_guard`. So none of them causes it and
+more memory does not cure it. What is known of the cause stays: three render items of the map are never removed.
+
+## The deck picture that never comes: why the exit never ends (2026-12-31, on the console, fixed)
+
+Correction of "three render items": they are texture loads. `[0xc939788]` is the texture streamer; its count of open loads stayed
+at 3 and the exit's step `0x74ce990` waits for 0. (A first idea, a count that was not copied for the frame, was wrong.)
+
+- The three are composite pictures: deck and clothes, which the game draws from other pictures.
+- `0x74b0140` ("composite ready") says whether every source has the levels of detail it needs. Sources: `composite+0x28` -> `{begin, end}`
+  of `{u16 slot, u8 needed, u8}`; the slots are at `streamer+0x28460`, `0x58` each, `+0xc` levels loaded, `+0xe` levels it can give.
+- All three wait for one source, `CharItem_DeckArtComp_C_Texture`: 1 level loaded, 9 at most, 11 asked for. It can never be ready.
+- Its chunk entries are the same in the game's TOC and in the merged patch, so the merge is not the cause.
+- Fix (`src/features/world/stream_watch.c`, `exit_stream=1`, a hook on `0x74b0140`): no more is asked of a source than it can give, and
+  after 1 s in client state 5 what is loaded is enough (one level or more).
+- Result: bedroom -> San Van, San Van -> Mirage and a chain of 10 live travels between stock and custom maps all arrived, seen in pictures.
+- Open: one GPU page fault 2-3 s after arriving in the bedroom from Mirage. The same fault was seen before this fix on custom map loads.

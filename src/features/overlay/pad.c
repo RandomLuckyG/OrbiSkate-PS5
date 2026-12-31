@@ -14,7 +14,7 @@
 // GOT slot; while the menu is open, and 350 ms after it closes, the game receives a pad with nothing pressed.
 // The combo is chosen in SETTINGS > CONTROLS: mode 0 L3+R3, 1 L2+D-pad right, 2 a custom mask (two buttons or more), kept in menu.ini
 // (menu_combo_mode, menu_combo_custom).
-#define RS_PAD_CHAT ORBIS_PAD_BUTTON_TOUCH_PAD // the game leaves it alone: a press is for the chat's keyboard
+#define RS_PAD_CHAT ORBIS_PAD_BUTTON_TOUCH_PAD // in a session a press is for the chat's keyboard; the game opens its map with it
 #define RS_PAD_DEBOUNCE_US 350000u
 
 typedef int32_t (*pad_read_fn)(int32_t, OrbisPadData *, int32_t);

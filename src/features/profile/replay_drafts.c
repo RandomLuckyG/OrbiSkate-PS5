@@ -262,7 +262,7 @@ void update_replay_drafts(uint32_t state) {
             return;
         }
         static LocalUser user;
-        static const char id[] = "orbiskate";
+        static const char id[] = "prosperoskate";
         memcpy(user.id, id, sizeof(id));
         user.id[15] = (char)(15 - (sizeof(id) - 1)); // inline engine string: 15 - length in the last byte
         LocalUser *held = &user;

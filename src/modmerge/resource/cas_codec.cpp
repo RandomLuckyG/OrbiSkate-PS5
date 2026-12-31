@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -18,6 +19,7 @@ class Cursor final {
 public:
     explicit Cursor(std::span<const std::byte> bytes) : bytes_(bytes) {}
     [[nodiscard]] std::size_t remaining() const noexcept { return bytes_.size() - position_; }
+    [[nodiscard]] std::span<const std::byte> rest() const { return bytes_.subspan(position_); }
     [[nodiscard]] std::uint16_t u16_be() {
         const auto value = take(2);
         return static_cast<std::uint16_t>((std::to_integer<std::uint8_t>(value[0]) << 8) |
@@ -94,6 +96,44 @@ void read_block(Cursor& cursor, const CasDecodeOptions& options, std::vector<std
 
 void set_oodle_decompress(const OodleDecompress function) noexcept {
     g_oodle.store(function, std::memory_order_relaxed);
+}
+
+std::size_t decoded_cas_size(const std::span<const std::byte> encoded) {
+    std::size_t total = 0;
+    for (Cursor ahead(encoded); ahead.remaining() >= 8;) {
+        total += ahead.u32_be() & 0x00FFFFFFU;
+        const auto compression = ahead.u16_le();
+        const std::size_t size = ahead.u16_be() + (static_cast<std::size_t>((compression >> 8) & 0x0F) << 16);
+        if (size > ahead.remaining()) break;
+        static_cast<void>(ahead.take(size));
+    }
+    return total;
+}
+
+std::span<const std::byte> CasStream::at(const std::size_t from, const std::size_t size) {
+    if (from < start_) throw std::logic_error("CAS stream read backwards");
+    while (start_ + held_.size() < from + size) {
+        const auto drop = std::min(from - start_, held_.size());
+        held_.erase(held_.begin(), held_.begin() + static_cast<std::ptrdiff_t>(drop));
+        start_ += drop;
+        Cursor cursor(encoded_);
+        read_block(cursor, {}, held_, scratch_); // throws at the end
+        encoded_ = cursor.rest();
+    }
+    return std::span<const std::byte>(held_).subspan(from - start_, size);
+}
+
+void encode_cas_in_place(std::vector<std::byte>& bytes) {
+    const auto size = bytes.size(), count = size ? (size + 0xFFFF) / 0x10000 : std::size_t{1};
+    bytes.resize(encoded_cas_size(size));
+    for (auto index = count; index-- > 0;) { // from the last block: each moves up over what is already moved
+        const auto begin = index * 0x10000, length = std::min<std::size_t>(0x10000, size - begin);
+        auto* const to = bytes.data() + begin + index * 8;
+        std::memmove(to + 8, bytes.data() + begin, length);
+        const auto packed = (static_cast<std::uint64_t>(length) << 32U) | (static_cast<std::uint64_t>(CasCompression::raw) << 24U) |
+                            (0x7ULL << 20U) | static_cast<std::uint64_t>(length);
+        for (int k = 0; k < 8; ++k) to[k] = static_cast<std::byte>((packed >> (56 - 8 * k)) & 0xFFU);
+    }
 }
 
 std::vector<std::byte> decode_cas(const std::span<const std::byte> encoded,

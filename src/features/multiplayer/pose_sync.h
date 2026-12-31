@@ -34,5 +34,10 @@ int pose_sync_peer_position(int slot, float pos[3]);
 // Game thread: a present peer's last received root matrix / the local skater's world matrix (rows right, up, back, position); 0 if none.
 int pose_sync_peer_root(int slot, float m[16]);
 int pose_sync_local_root(float m[16]);
+// The local skater's bones as last animated (395 of 12 floats: scale, rotation xyzw, position; parent-local, bone 0 up in the world),
+// for the plugins' joints. Asking keeps them copied for 2 s, so the first ask gives NULL. Client tick only.
+const float *pose_sync_local_bones(void);
+// The local skater's component, 0 if none.
+uint64_t pose_sync_local_component(void);
 // The local skater's physics core (skater component +0x78), 0 if none. Not checked: callers check its vtable.
 uint64_t pose_sync_local_core(void);

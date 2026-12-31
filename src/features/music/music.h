@@ -13,7 +13,7 @@ extern "C" {
 void hook_music_ui(void);
 void music_ui_tick(void); // client tick: the deferred script callback
 
-#define RS_MUSIC_DIR "/data/OrbiSkate/music"
+#define RS_MUSIC_DIR "/data/ProsperoSkate/music"
 
 // Music mods (mod_music.cpp): the playlists the enabled mods declare in reskate-music.json, read once on the first call
 // (game thread). `songs` are "artist - title" ids in the mod's order. The strings live as long as the plugin.

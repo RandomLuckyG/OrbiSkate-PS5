@@ -50,7 +50,7 @@ int scePthreadDetach(void *thread);
 namespace fs = std::filesystem;
 
 namespace {
-constexpr const char *kMods = "/data/OrbiSkateMods", *kCache = "/data/OrbiSkate/cache";
+constexpr const char *kMods = "/data/ProsperoSkateMods", *kCache = "/data/ProsperoSkate/cache";
 // The launcher's catalog (Launcher/src/config.h THUNDERSTORE_LISTING_URL): the plain listing, the index one is gzipped.
 constexpr const char *kListing = "https://thunderstore.io/c/reskate/api/v1/package/";
 
@@ -97,7 +97,7 @@ void say(const char *fmt, const char *arg = "") {
     SpinLock lock(g_text);
     std::snprintf(g_message, sizeof g_message, fmt, arg);
     g_message_serial.fetch_add(1);
-    rs_log("OrbiSkate: mods: %s", g_message);
+    rs_log("ProsperoSkate: mods: %s", g_message);
 }
 
 std::string fold(std::string s) {
@@ -288,7 +288,7 @@ bool read_listing(const std::string &path) {
     }
     g_catalog_state.store(2);
     g_serial.fetch_add(1); // the menu copies the list again
-    rs_log("OrbiSkate: mods: catalog: %zu packages", n);
+    rs_log("ProsperoSkate: mods: catalog: %zu packages", n);
     return true;
 }
 
@@ -308,7 +308,7 @@ bool fetch_catalog() {
         try {
             have = fs::is_regular_file(saved, ec) && read_listing(saved);
         } catch (const std::exception &e) {
-            rs_log("OrbiSkate: mods: saved catalog: %.160s", e.what());
+            rs_log("ProsperoSkate: mods: saved catalog: %.160s", e.what());
         }
     }
     const std::string stamp = std::string(kCache) + "/listing.time";
@@ -477,7 +477,7 @@ bool extract(const std::string &zip, const std::string &folder) {
         int to = sceKernelOpen(dest.c_str(), 0x1 | 0x200 | 0x400, 0644);
         // Seen on the console: an open refused with EINVAL in the middle of an archive. Again, the folder made again.
         for (int again = 0; to < 0 && again < 4; ++again) {
-            rs_log("OrbiSkate: mods: %s: open %.200s refused (%d, folder: %s), again", folder.c_str(), name.c_str(), to, ec.message().c_str());
+            rs_log("ProsperoSkate: mods: %s: open %.200s refused (%d, folder: %s), again", folder.c_str(), name.c_str(), to, ec.message().c_str());
             usleep(100000);
             fs::create_directories(fs::path(dest).parent_path(), ec);
             to = sceKernelOpen(dest.c_str(), 0x1 | 0x200 | 0x400, 0644);
@@ -487,14 +487,14 @@ bool extract(const std::string &zip, const std::string &folder) {
         if (to < 0) {
             under = tmp + "/.w";
             to = sceKernelOpen(under.c_str(), 0x1 | 0x200 | 0x400, 0644);
-            rs_log("OrbiSkate: mods: %s: as .w at the root: %d", folder.c_str(), to);
+            rs_log("ProsperoSkate: mods: %s: as .w at the root: %d", folder.c_str(), to);
         }
         Out out{to, {}, 0};
         ok = out.fd >= 0 && mz_zip_reader_extract_to_callback(&z, i, zip_write, &out, 0);
         if (out.fd >= 0) sceKernelClose(out.fd);
         if (ok && !under.empty()) {
             const int renamed = sceKernelRename(under.c_str(), dest.c_str());
-            rs_log("OrbiSkate: mods: %s: .w renamed to %.200s: %d", folder.c_str(), name.c_str(), renamed);
+            rs_log("ProsperoSkate: mods: %s: .w renamed to %.200s: %d", folder.c_str(), name.c_str(), renamed);
             ok = renamed == 0;
         }
         const unsigned char *b = out.head;
@@ -506,7 +506,7 @@ bool extract(const std::string &zip, const std::string &folder) {
         }
         if (ok) ++files;
         else
-            rs_log("OrbiSkate: mods: %s: cannot extract %.200s (%s, open %d, write %ld)", folder.c_str(), name.c_str(),
+            rs_log("ProsperoSkate: mods: %s: cannot extract %.200s (%s, open %d, write %ld)", folder.c_str(), name.c_str(),
                    mz_zip_get_error_string(mz_zip_get_last_error(&z)), out.fd, out.failed);
     }
     mz_zip_reader_end(&z);
@@ -516,7 +516,7 @@ bool extract(const std::string &zip, const std::string &folder) {
         ok = sceKernelRename(tmp.c_str(), final_dir.c_str()) == 0;
     }
     if (!ok) mm::remove_tree(tmp);
-    rs_log("OrbiSkate: mods: %s: %s, %zu files, %zu program files left out", folder.c_str(), ok ? "installed" : "FAILED",
+    rs_log("ProsperoSkate: mods: %s: %s, %zu files, %zu program files left out", folder.c_str(), ok ? "installed" : "FAILED",
            files, skipped);
     return ok;
 }
@@ -625,9 +625,9 @@ void apply(bool reload) {
         break;
     case 2: say("Mods unchanged"); break;
     case 1:
-        // PS5: orbiskate-ps5.elf watches for this file, closes the game and starts it again.
+        // PS5: prosperoskate.elf watches for this file, closes the game and starts it again.
         if (reload) {
-            if (FILE *f = fopen("/data/OrbiSkate/restart.flag", "w")) fclose(f);
+            if (FILE *f = fopen("/data/ProsperoSkate/restart.flag", "w")) fclose(f);
             say("Mods saved: restarting the game (if it does not, restart it yourself)");
         } else {
             say("Mods saved: restart the game to apply them");
@@ -702,7 +702,7 @@ bool start(Job *job) {
     const int rc = scePthreadCreate(&thread, &attr, job_main, job, "orbiskate_mods");
     scePthreadAttrDestroy(&attr);
     if (rc != 0) {
-        rs_log("OrbiSkate: mods: job thread not started (0x%x)", rc);
+        rs_log("ProsperoSkate: mods: job thread not started (0x%x)", rc);
         delete job;
         g_jobs.fetch_sub(1);
         return false;
@@ -830,7 +830,7 @@ extern "C" int mods_catalog_get(int i, ModsPackage *out) {
             std::sort(folders.begin(), folders.end());
             at = serial;
         } catch (const std::exception &e) {
-            rs_log("OrbiSkate: mods: folder: %.160s", e.what());
+            rs_log("ProsperoSkate: mods: folder: %.160s", e.what());
         }
     }
     out->installed = std::binary_search(folders.begin(), folders.end(), id);
@@ -930,7 +930,7 @@ extern "C" int mods_left_out(char *out, unsigned n) {
     }
     text += read_text(patch + "/report.txt");
     } catch (const std::exception &e) {
-        rs_log("OrbiSkate: mods: left out: %.160s", e.what());
+        rs_log("ProsperoSkate: mods: left out: %.160s", e.what());
     }
     std::snprintf(out, n, "%s", text.c_str());
     return static_cast<int>(text.size());
@@ -1009,6 +1009,55 @@ template <class F> int edit_rows(const char *name, F change) {
     return rc;
 }
 } // namespace
+
+// The fork's own mods come inside the plugin: unpacked and switched on once, at the first start that finds them missing. From then on
+// they are mods like the others: one that the player deletes or switches off stays that way.
+__asm__(".section .rodata\n.balign 16\n"
+        "rs_clothes_zip:\n.incbin \"assets/mods/RandomLuckyG-ProsperoSkate_Clothes_Mod.zip\"\nrs_clothes_zip_end:\n"
+        "rs_deck_zip:\n.incbin \"assets/mods/RandomLuckyG-ProsperoSkate_Deck_Mod.zip\"\nrs_deck_zip_end:\n.previous\n");
+extern "C" __attribute__((visibility("hidden"))) const char rs_clothes_zip[], rs_clothes_zip_end[], rs_deck_zip[], rs_deck_zip_end[];
+
+extern "C" void mods_install_builtin(void) {
+    constexpr const char *done = "/data/ProsperoSkate/builtin-mods.txt"; // the names given so far, one a line
+    const struct { const char *name, *data, *end; } own[] = {
+        {"RandomLuckyG-ProsperoSkate_Clothes_Mod", rs_clothes_zip, rs_clothes_zip_end},
+        {"RandomLuckyG-ProsperoSkate_Deck_Mod", rs_deck_zip, rs_deck_zip_end},
+    };
+    try {
+        mm_heap_init();
+        std::string given;
+        if (mm::file_exists(done)) {
+            const auto b = mm::read_file(done);
+            given.assign(reinterpret_cast<const char *>(b.data()), b.size());
+        }
+        SpinLock lock(g_files);
+        std::error_code ec;
+        for (const auto &m : own) {
+            if (given.find(m.name) != std::string::npos) continue;
+            if (!fs::is_directory(std::string(kMods) + "/" + m.name, ec)) {
+                fs::create_directories(kCache, ec);
+                fs::create_directories(kMods, ec);
+                const std::string zip = std::string(kCache) + "/" + m.name + ".zip";
+                mm::write_file(zip, {reinterpret_cast<const std::byte *>(m.data), static_cast<std::size_t>(m.end - m.data)});
+                bool ok = extract(zip, m.name);
+                sceKernelUnlink(zip.c_str());
+                if (ok) {
+                    auto rows = read_rows();
+                    for (auto &r : rows)
+                        if (fold(r.name) == fold(m.name)) r.enabled = true;
+                    ok = write_rows(rows);
+                }
+                rs_log("ProsperoSkate: own mod %s: %s", m.name, ok ? "installed" : "NOT installed");
+                if (!ok) continue; // the next start tries again
+            }
+            given += std::string(m.name) + "\n";
+            mm::write_file(done, {reinterpret_cast<const std::byte *>(given.data()), given.size()});
+        }
+        g_stage.store(0);
+    } catch (const std::exception &e) {
+        rs_log("ProsperoSkate: own mods: %s", e.what());
+    }
+}
 
 extern "C" int mods_delete(const char *name) {
     if (!name || !valid_name(name) || g_files.test_and_set(std::memory_order_acquire)) return -1;

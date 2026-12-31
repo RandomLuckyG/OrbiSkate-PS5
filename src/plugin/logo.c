@@ -8,7 +8,7 @@
 
 // The notification icon, built into the plugin (assets/orbiskate_icon.png, 256 x 256). ShellUI fetches a toast's icon itself
 // and only from an http(s) URL (a /data path shows a plain blue square), so the plugin serves it on the loopback:
-// http://127.0.0.1:RS_LOGO_PORT/orbiskate.png, one GET per connection, for as long as the game runs.
+// http://127.0.0.1:RS_LOGO_PORT/prosperoskate.png, one GET per connection, for as long as the game runs.
 __asm__(".section .rodata\n.balign 16\n.global rs_logo_png\n.hidden rs_logo_png\nrs_logo_png:\n.incbin \"assets/orbiskate_icon.png\"\n"
         ".global rs_logo_png_end\n.hidden rs_logo_png_end\nrs_logo_png_end:\n.previous\n");
 extern const unsigned char rs_logo_png[], rs_logo_png_end[];

@@ -27,7 +27,7 @@ int32_t rs_http_context(void) {
     int32_t ssl = pool >= 0 ? sceSslInit(256 * 1024) : -1;
     s_http = ssl >= 0 ? sceHttpInit(pool, ssl, 256 * 1024) : -1;
     if (s_http < 0)
-        rs_log("OrbiSkate: download: HTTP init failed (pool 0x%x, ssl 0x%x, http 0x%x)", pool, ssl, s_http);
+        rs_log("ProsperoSkate: download: HTTP init failed (pool 0x%x, ssl 0x%x, http 0x%x)", pool, ssl, s_http);
     return s_http;
 }
 
@@ -54,7 +54,7 @@ void rs_download_cancel(void) { s_cancel = 1; }
 int rs_download_max(const char *url, const char *path, uint64_t max) { return rs_download_counted(url, path, max, NULL); }
 
 int rs_download_counted(const char *url, const char *path, uint64_t max, volatile uint64_t *done) {
-    rs_log("OrbiSkate: download %s: start", url);
+    rs_log("ProsperoSkate: download %s: start", url);
     download_lock();
     s_last_status = 0;
     if (done)
@@ -98,7 +98,7 @@ int rs_download_counted(const char *url, const char *path, uint64_t max, volatil
         int32_t code = 0;
         if (req < 0 || sceHttpSendRequest(req, NULL, 0) < 0 || sceHttpGetStatusCode(req, &code) < 0 ||
             (code != 200 && !(code == 206 && total))) {
-            rs_log("OrbiSkate: download: request %d failed (HTTP %d) at %lu bytes", attempt + 1, code, (unsigned long)total);
+            rs_log("ProsperoSkate: download: request %d failed (HTTP %d) at %lu bytes", attempt + 1, code, (unsigned long)total);
         } else {
             status = 200;
             if (code == 200) { // from the start (the first request, or a server that ignored the range)
@@ -116,7 +116,7 @@ int rs_download_counted(const char *url, const char *path, uint64_t max, volatil
                 if (n <= 0)
                     break;
                 if ((total += (uint64_t)n) > max || (int64_t)sceKernelWrite(fd, buf, (size_t)n) != n) {
-                    rs_log("OrbiSkate: download: too large or the write failed at %lu bytes", (unsigned long)total);
+                    rs_log("ProsperoSkate: download: too large or the write failed at %lu bytes", (unsigned long)total);
                     fatal = 1;
                     break;
                 }
@@ -133,10 +133,10 @@ int rs_download_counted(const char *url, const char *path, uint64_t max, volatil
                 break;
             }
             if (!s_cancel)
-                rs_log("OrbiSkate: download: request %d broke off (0x%x) at %lu bytes", attempt + 1, n, (unsigned long)total);
+                rs_log("ProsperoSkate: download: request %d broke off (0x%x) at %lu bytes", attempt + 1, n, (unsigned long)total);
         }
         if (done && s_cancel) {
-            rs_log("OrbiSkate: download: cancelled at %lu bytes", (unsigned long)total);
+            rs_log("ProsperoSkate: download: cancelled at %lu bytes", (unsigned long)total);
             break;
         }
         if (done)
@@ -162,7 +162,7 @@ done:
         sceHttpDeleteTemplate(tmpl);
     s_last_status = status;
     __sync_lock_release(&s_busy);
-    rs_log("OrbiSkate: download %s: %s (HTTP %d, %lu bytes)", url, ok ? "saved" : "FAILED, local copy kept", status,
+    rs_log("ProsperoSkate: download %s: %s (HTTP %d, %lu bytes)", url, ok ? "saved" : "FAILED, local copy kept", status,
            (unsigned long)total);
     return ok;
 }

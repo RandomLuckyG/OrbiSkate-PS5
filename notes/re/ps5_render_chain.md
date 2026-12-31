@@ -95,3 +95,39 @@ Next steps, none started:
 
 Limits: a PS4 title outputs at most 60, so this only turns 30 into 60, and native 60 already holds on San Vansterdam
 with the GPU near 6 %.
+
+## Frame generation: what others' code shows (read 2026-12-31, nothing run)
+
+**v0idFPS** (github v0idwalker-ai855/v0idFPS `2577de3`, GPL-3.0-or-later): the closest base, PS4 games on a PS5, 30 to 60.
+Its README: tried in one real game; one test version switched a console off.
+
+- `gpu/fg_core.h`: the method, C, from two pictures only (no depth or motion vectors). Blocks of 16 x 16, a camera
+  movement for the whole picture, the way of each block shared with its neighbours, still numbers and lines kept on top (our
+  HUD), a scene cut shows the newer picture. `tests/fg.c` runs the same lines on the PC against real pictures.
+- `gpu/fg.c`: the same for the PS4's GPU. **`gpu/build.py` compiles C to it** with `clang-18 -target amdgcn--amdpal
+  -mcpu=bonaire`, then `llc-18`, after making the functions `amdgpu_cs`. That is the compiler route the step 3 above left
+  open; our WSL has both, with the amdgcn target.
+- `gpu/blob.c`: in place of `sceGnmSubmitAndFlipCommandBuffers`: own command list that waits for the picture, then runs the
+  programs and flips ours first. Skate. imports `...ForWorkload` too (table above): the hook has to be on the one it uses.
+- Tiled pictures are read and written through an image descriptor (T#) with tiling index 10, `alt` for the Pro layout: step 1
+  above ("detile or sample") needs no detiling. Our game runs in Pro mode, so `alt` matters.
+- Memory at 1920 x 1080: two pictures of about 8 MiB, 0.7 MiB of work space, a block of 0.1 MiB. Taken before the
+  game takes all; `src/room.c` tells a game there is less when nothing is left. The 8 GiB mode may make that unneeded.
+- Its safety rules, to copy: nothing is added with 6 or more flips waiting (the system takes 16; one refused leaves the GPU
+  waiting for ever and the console goes down); an own picture is reused only after it left the TV; one is left out when
+  the wait for it passes 18 ms; anything unusual is passed on untouched.
+- `gpu/sharp.ll`: sharpening after AMD's RCAS, one more pass at the same hook. Useful with a lower render scale.
+
+**VCFG** (github vcfg-labs/vcfg `ed06882`, MIT): PS4 with GoldHEN, no word on the PS5. Two or three generated pictures,
+resolutions up to 3200 x 1800, a list of what went wrong per game: too little memory is the most common reason. Its rule: never
+free memory or unregister pictures before the GPU, the commands and the screen are done with them.
+
+**MihawkGen** (github mihawk-99/PS5_MihawkGen, GPL-3.0 + MIT): a small network, 2.2 ms at 4K by its README, needs only the
+pictures. A better picture later; its shaders are Vulkan's and would need porting.
+
+**LPZ-Framegen** (github Lilpez/LPZ-Framegen, GPL-3.0): one PS5 game. Ideas: steady delivery of the real pictures, and
+making ours right after the next real one arrives, so that no frame of delay is added.
+
+Order when it is built: 1. our own hook that only passes on and counts; 2. show the older picture twice (30 to 60 without
+anything new: proves the flips and the memory); 3. `fg_core.h`; 4. the menu switch, off by default, 30 fps while it is on.
+Credit goes to the README when the first code is taken.

@@ -14,6 +14,7 @@ struct Level {
     std::string name;  // displayName
     std::string start; // the start point when the manifest names exactly one, else empty
     std::string mod;   // the mod folder it comes from (its icon.png is the map's picture), set by the merge
+    unsigned long long mesh_kb{}; // its own meshes, every level of detail, set by the merge; 0 not known
 };
 
 // The manifest's levels, or none with `issue` set when it breaks one of ReSkate's rules: a manifest with an error
@@ -23,7 +24,7 @@ std::vector<Level> parse_levels(std::string_view text, std::string &issue);
 // The levels of every manifest in priority order: the first to name an asset (ignoring case) keeps it, 256 at most.
 void add_levels(std::vector<Level> &all, const std::vector<Level> &more);
 
-// One line per level, "asset\tname\tstart\tmod\n", for the plugin's C side.
+// One line per level, "asset\tname\tstart\tmod\tmesh KiB\n", for the plugin's C side.
 std::string levels_text(const std::vector<Level> &all);
 
 } // namespace mm::vfs

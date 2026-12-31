@@ -14,7 +14,7 @@
 
 #define RS_UNDO 32
 #define RS_VIEW_US 500000u // the view is refreshed while the menu asked for it within this time
-#define RS_SETS_DIR "/data/OrbiSkate/object_sets"
+#define RS_SETS_DIR "/data/ProsperoSkate/object_sets"
 #define RS_SET_MAGIC "OrbiSkateSet 1"
 #define RS_PICK_TAN 0.07f // pick cone: tan of its half angle (about 4 degrees) ...
 #define RS_PICK_MIN 0.75f // ... but never narrower than this many metres
@@ -127,7 +127,7 @@ static int edit(uint64_t id, const SaveDbPlacedObject *before, const SaveDbPlace
     return 1;
 }
 
-// ---- Named sets: /data/OrbiSkate/object_sets/<name>.set, text: the magic line, then one object per line
+// ---- Named sets: /data/ProsperoSkate/object_sets/<name>.set, text: the magic line, then one object per line
 // "item x y z qx qy qz qw" (position relative to the anchor, the selected object when saved). Any map can place any set.
 
 static int name_ok(const char *n) {

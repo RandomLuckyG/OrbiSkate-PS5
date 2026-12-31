@@ -21,6 +21,9 @@ void remote_board_receive(int slot, const uint8_t *data, size_t len);
 void remote_board_tick(int slot, uint64_t remote_skater, uint64_t local_skater);
 // The local skater's skateboard entity, 0 if none (game thread).
 uint64_t remote_board_local(void);
+// The local board's world matrix and its 16 bones (12 floats each: scale, rotation xyzw, position, parent-local); 0 if none.
+// `skater_component`: the local one. Client tick (plugins).
+int remote_board_local_bones(uint64_t skater_component, float world[16], float bones[16 * 12]);
 // slot's remote skateboard entity, 0 if none.
 uint64_t remote_board_entity(int slot);
 // slot's last received board world matrix (1) and whether that player has the game's party collision on; 0 if none yet.

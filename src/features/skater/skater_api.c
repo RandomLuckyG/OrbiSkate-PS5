@@ -70,16 +70,16 @@ static void hud_tick(void) {
     if (g_hud_hidden) {
         if (!owned) {
             original = *draw ? 1 : 0, owned = 1, *draw = 0;
-            rs_log("OrbiSkate: [+%lu ms] hide hud: RimeSettings 0x%lx DrawEnable was %u, now 0", elapsed_ms(), (unsigned long)o, (unsigned)original);
+            rs_log("ProsperoSkate: [+%lu ms] hide hud: RimeSettings 0x%lx DrawEnable was %u, now 0", elapsed_ms(), (unsigned long)o, (unsigned)original);
         } else if (*draw) {
             static unsigned rewrites;
             if (rewrites++ < 3)
-                rs_log("OrbiSkate: hide hud: the game wrote DrawEnable back to %u", (unsigned)*draw); // ponytail: diagnostic, drop once Hide HUD is confirmed
+                rs_log("ProsperoSkate: hide hud: the game wrote DrawEnable back to %u", (unsigned)*draw); // ponytail: diagnostic, drop once Hide HUD is confirmed
             *draw = 0;
         }
     } else if (owned) {
         *draw = original, owned = 0;
-        rs_log("OrbiSkate: [+%lu ms] hide hud: DrawEnable back to %u", elapsed_ms(), (unsigned)original);
+        rs_log("ProsperoSkate: [+%lu ms] hide hud: DrawEnable back to %u", elapsed_ms(), (unsigned)original);
     }
 }
 #else
@@ -156,7 +156,7 @@ static void marker_save(void) {
                                         (double)g_markers[i].at[s][1], (double)g_markers[i].at[s][2], g_markers[i].map);
     int32_t fd = sceKernelOpen(RS_MARKER_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
     if (fd < 0) {
-        rs_log("OrbiSkate: markers: cannot write %s (0x%x)", RS_MARKER_FILE, fd);
+        rs_log("ProsperoSkate: markers: cannot write %s (0x%x)", RS_MARKER_FILE, fd);
         return;
     }
     sceKernelWrite(fd, buf, len);
@@ -247,7 +247,7 @@ void rs_skater_note_bail(uint32_t next, int dismounting) {
     if (bail && last != next && rs_skater_marker(g_slot, NULL) && cfg_enabled("return_after_bail") && !g_return_at_ms &&
         elapsed_ms() > g_return_done_ms + RETURN_QUIET_MS) {
         g_return_at_ms = elapsed_ms() + RETURN_DELAY_MS;
-        rs_log("OrbiSkate: [+%lu ms] return after bail: state %u -> %u, back to the spot in %d ms", elapsed_ms(), (unsigned)last,
+        rs_log("ProsperoSkate: [+%lu ms] return after bail: state %u -> %u, back to the spot in %d ms", elapsed_ms(), (unsigned)last,
                (unsigned)next, RETURN_DELAY_MS);
     }
     last = next;
@@ -312,7 +312,7 @@ static void tp_watch(void) {
     uint32_t state = *(const volatile uint32_t *)manager;
     uint64_t dt = elapsed_ms() - g_tp_watch_ms;
     if (state != g_tp_state || dt > 15000) {
-        rs_log("OrbiSkate: teleport: manager state %u -> %u at +%lu ms", (unsigned)g_tp_state, (unsigned)state, (unsigned long)dt);
+        rs_log("ProsperoSkate: teleport: manager state %u -> %u at +%lu ms", (unsigned)g_tp_state, (unsigned)state, (unsigned long)dt);
         g_tp_state = state;
         if (!state || dt > 15000)
             g_tp_watch_ms = 0;
@@ -333,7 +333,7 @@ void rs_skater_teleport_tick(void) {
         return;
     if (elapsed_ms() > g_tp_at_ms + 5000) {
         g_tp_pending = 0;
-        rs_log("OrbiSkate: teleport: dropped, the manager stayed busy for 5 s");
+        rs_log("ProsperoSkate: teleport: dropped, the manager stayed busy for 5 s");
         return;
     }
     uint64_t fn = checked_function("teleport_request"), rel = checked_function("object_release");
@@ -362,7 +362,7 @@ void rs_skater_teleport_tick(void) {
     uint32_t id = ((teleport_fn)fn)(manager, g_tp, mode, transition);
     ((release_fn)rel)(transition);
     g_tp_pending = 0;
-    rs_log("OrbiSkate: [+%lu ms] teleport: requested (%.2f, %.2f, %.2f), %.1f m away, mode %d, heading %s, result %u", elapsed_ms(),
+    rs_log("ProsperoSkate: [+%lu ms] teleport: requested (%.2f, %.2f, %.2f), %.1f m away, mode %d, heading %s, result %u", elapsed_ms(),
            (double)g_tp[12], (double)g_tp[13], (double)g_tp[14], (double)(have ? dist : -1.0f), mode,
            have && g_tp_keep_heading ? "kept" : "given", (unsigned)id);
     tp_watch(); // the immediate path may already be in state 6
@@ -431,7 +431,7 @@ void rs_skater_tick(void) {
                  c = checked_function("setting_sim_force_rate");
         off_scale = a ? stall_u32(a + 8) : 0, off_fps = b ? stall_u32(b + 8) : 0, off_rate = c ? stall_u32(c + 8) : 0;
         if (!off_scale || !off_fps || !off_rate || off_scale > 0x3c || off_fps > 0x3c || off_rate > 0x3c) {
-            rs_log("OrbiSkate: skater api: SimulationTimeSettings records MISMATCH, game speed off");
+            rs_log("ProsperoSkate: skater api: SimulationTimeSettings records MISMATCH, game speed off");
             state = -1;
             return;
         }
@@ -452,7 +452,7 @@ void rs_skater_tick(void) {
             found = *scale, found_fps = *fps, holding = 1;
             if (!stepped)
                 base = loop_rate ? *loop_rate : 0;
-            rs_log("OrbiSkate: [+%lu ms] game speed: TimeScale %.3f, MaxSimFps %.1f, loop rate %u found (object 0x%lx)", elapsed_ms(),
+            rs_log("ProsperoSkate: [+%lu ms] game speed: TimeScale %.3f, MaxSimFps %.1f, loop rate %u found (object 0x%lx)", elapsed_ms(),
                    (double)found, (double)found_fps, base, (unsigned long)o);
         }
         // ReSkate game_speed.cpp: as many steps each real second as at full speed, each one shorter; the steps first, then
@@ -476,7 +476,7 @@ void rs_skater_tick(void) {
         *scale = found, *fps = found_fps, holding = 0;
         if (base && loop_rate && *loop_rate != base)
             set(loop, base);
-        rs_log("OrbiSkate: [+%lu ms] game speed: TimeScale %.3f, MaxSimFps %.1f, loop rate %u back", elapsed_ms(), (double)found,
+        rs_log("ProsperoSkate: [+%lu ms] game speed: TimeScale %.3f, MaxSimFps %.1f, loop rate %u back", elapsed_ms(), (double)found,
                (double)found_fps, base);
     }
     // The skater's own step back; while no core can be reached (a teleport under way), the next tick tries again.

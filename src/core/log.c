@@ -16,6 +16,18 @@ void rs_log(const char *fmt, ...) {
         return;
     if (n > (int)sizeof(line) - 2)
         n = sizeof(line) - 2;
+    // The original's files begin their lines with its name: changed here, so that those files stay as they are.
+    static const char old[] = "OrbiSkate:", own[] = "ProsperoSkate:";
+    char *at = line[0] == '[' ? strstr(line, "] ") : NULL; // the merge's lines begin with a time
+    at = at ? at + 2 : line;
+    if (!strncmp(at, old, sizeof(old) - 1)) {
+        const int more = (int)(sizeof(own) - sizeof(old));
+        if (n + more > (int)sizeof(line) - 2)
+            n = (int)sizeof(line) - 2 - more;
+        memmove(at + sizeof(own) - 1, at + sizeof(old) - 1, (size_t)(line + n - at) - (sizeof(old) - 1));
+        memcpy(at, own, sizeof(own) - 1);
+        n += more;
+    }
     line[n++] = '\n';
     line[n] = 0;
     klog("%s", line);
@@ -28,8 +40,12 @@ void rs_log(const char *fmt, ...) {
     }
 }
 
-// Plugin start: the log of the previous run is deleted, so the file holds one run.
-void rs_log_reset(void) { sceKernelUnlink(RS_LOG_FILE); }
+// Plugin start: a file holds one run. The run before stays beside it: after a crash people start the game again, then send the log.
+void rs_log_reset(void) {
+    sceKernelUnlink(RS_LOG_DIR "/prosperoskate-previous.log");
+    if (sceKernelRename(RS_LOG_FILE, RS_LOG_DIR "/prosperoskate-previous.log") != 0)
+        sceKernelUnlink(RS_LOG_FILE);
+}
 
 // Plugin threads used to inherit the creator's priority (the game's main thread, FIFO): the save thread's CPU-heavy
 // catalog parse at boot then froze the game for good, about one start in two. The lowest priority starved the save

@@ -75,10 +75,12 @@ static void count(int fd, uint64_t n) {
     }
     unlock();
     if (roll && g_lines++ < IO_LINES)
-        rs_log("OrbiSkate: [+%lu ms] io: last %lu ms: game %lu MB in %lu reads, /data %lu MB in %lu reads", elapsed_ms(),
+        rs_log("ProsperoSkate: [+%lu ms] io: last %lu ms: game %lu MB in %lu reads, /data %lu MB in %lu reads", elapsed_ms(),
                (unsigned long)((now - start) / 1000), (unsigned long)(w[0] >> 20), (unsigned long)r[0],
                (unsigned long)(w[1] >> 20), (unsigned long)r[1]);
 }
+
+void io_profile_totals(uint64_t out[2]) { out[0] = g_total[0], out[1] = g_total[1]; }
 
 static int aio_hook(AioRead *req, int n, int prio, void *ids) {
     for (int i = 0; req && i < n; i++)
@@ -103,7 +105,7 @@ void hook_io_profile(void) {
         g_data_dev = st.st_dev;
     int a = hook_got_import("io_profile_aio", "io_profile", "kernel_aio_submit_read_plt", (void *)aio_hook, (void **)&g_orig_aio);
     int p = hook_got_import("io_profile_pread", "io_profile", "kernel_pread_plt", (void *)pread_hook, (void **)&g_orig_pread);
-    rs_log("OrbiSkate: io_profile: aio %s, pread %s, /data dev 0x%lx", a ? "hooked" : "NOT hooked",
+    rs_log("ProsperoSkate: io_profile: aio %s, pread %s, /data dev 0x%lx", a ? "hooked" : "NOT hooked",
            p ? "hooked" : "NOT hooked", (unsigned long)g_data_dev);
 }
 
@@ -125,7 +127,7 @@ void io_profile_tick(void) {
     unlock();
     if (!ready) // the load starts: what came before is in-level streaming, dropped
         return;
-    rs_log("OrbiSkate: [+%lu ms] io: level load read game %lu MB in %lu reads, /data %lu MB in %lu reads, over %lu ms "
+    rs_log("ProsperoSkate: [+%lu ms] io: level load read game %lu MB in %lu reads, /data %lu MB in %lu reads, over %lu ms "
            "(pread blocked %lu ms)",
            elapsed_ms(), (unsigned long)(total[0] >> 20), (unsigned long)reqs[0], (unsigned long)(total[1] >> 20),
            (unsigned long)reqs[1], (unsigned long)(span / 1000), (unsigned long)(pread_us / 1000));
@@ -137,7 +139,7 @@ void io_profile_tick(void) {
         if (best < 0)
             break;
         IoFile *f = &files[best];
-        rs_log("OrbiSkate:   io: %s file of %lu bytes (ino %lu): %lu MB in %lu reads", f->dev == g_data_dev ? "/data" : "game",
+        rs_log("ProsperoSkate:   io: %s file of %lu bytes (ino %lu): %lu MB in %lu reads", f->dev == g_data_dev ? "/data" : "game",
                (unsigned long)f->size, (unsigned long)f->ino, (unsigned long)(f->bytes >> 20), (unsigned long)f->reqs);
         f->bytes = 0;
     }

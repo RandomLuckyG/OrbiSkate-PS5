@@ -21,9 +21,10 @@ static void fill_news_post(uint64_t *post) {
         const char *text;
     } fields[] = {
         {6, "orbiskate-offline"},
-        {8, "OrbiSkate-PS5, from OrbiSkate by interverti and Ex\nPorted by RandomLuckyG"},
-        {5, "OrbiSkate-PS5 plays skate. without the EA servers, so there is no live news feed.\n\nEverything else still "
-            "works: skate San Van, and your skater, outfits and progress are saved on this console."},
+        {8, "ProsperoSkate\nBy RandomLuckyG"},
+        {5, "ProsperoSkate plays skate. without the EA servers, so there is no live news feed.\n\nEverything else still "
+            "works: skate San Van, and your skater, outfits and progress are saved on this console."
+            "\n\nBased on OrbiSkate by interverti and Ex."},
         {11, "UI/Textures/Features/News/img_NewsSystem_Fallback_1920"},
         {9, "UI/Textures/Features/News/img_NewsSystem_Fallback_1920"},
     };
@@ -45,7 +46,7 @@ static uint64_t *news_list_hook(uint64_t *dest, const char *const *group) {
     fill_news_post(((news_push_fn)g_news_push)(dest));
     static volatile int logged;
     if (!__sync_lock_test_and_set(&logged, 1))
-        rs_log("OrbiSkate: [+%lu ms] news: offline post returned", elapsed_ms());
+        rs_log("ProsperoSkate: [+%lu ms] news: offline post returned", elapsed_ms());
     return dest;
 }
 
@@ -75,7 +76,7 @@ static uint64_t *news_subscribe(uint64_t *dest, const uint64_t *delegate, int li
         }
         __sync_lock_release(&g_news_lock);
     }
-    rs_log("OrbiSkate: [+%lu ms] news: %s subscription %s", elapsed_ms(), list ? "list" : "first",
+    rs_log("ProsperoSkate: [+%lu ms] news: %s subscription %s", elapsed_ms(), list ? "list" : "first",
            queued ? "queued" : "dropped (no delegate or queue full)");
     *dest = 0; // the game's own result when the motd_v1 service is missing
     return dest;
@@ -108,7 +109,7 @@ void deliver_news(void) {
     for (int i = 0; i < n; i++) {
         uint64_t desc = objects[i][0];
         if (!desc || !readable(desc, 0x70, NULL, NULL)) {
-            rs_log("OrbiSkate: [+%lu ms] news: delegate descriptor 0x%lx unreadable, skipped", elapsed_ms(),
+            rs_log("ProsperoSkate: [+%lu ms] news: delegate descriptor 0x%lx unreadable, skipped", elapsed_ms(),
                    (unsigned long)desc);
             continue;
         }
@@ -129,7 +130,7 @@ void deliver_news(void) {
             void *data_ref = &data, *value_ref = value;
             ((news_slow_fn) * (const uint64_t *)(desc + 0x30))(&data_ref, &zero, &value_ref);
         }
-        rs_log("OrbiSkate: [+%lu ms] news: %s subscription answered (%s path)", elapsed_ms(), lists[i] ? "list" : "first",
+        rs_log("ProsperoSkate: [+%lu ms] news: %s subscription answered (%s path)", elapsed_ms(), lists[i] ? "list" : "first",
                fast && !*(const uint8_t *)(desc + 0x68) ? "fast" : "slow");
     }
 }
@@ -160,6 +161,6 @@ void hook_news(void) {
                          subscribe, sizeof(subscribe), &g_news_installed[3]);
 }
 #else
-void hook_news(void) { rs_log("OrbiSkate: local_news: no address for this game version"); }
+void hook_news(void) { rs_log("ProsperoSkate: local_news: no address for this game version"); }
 void deliver_news(void) {}
 #endif

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host check of the ported EBX reader and writer on the game's own files. The console check writes, for EBX whose
-// rewrite differs from the shipped bytes, a pair <n>_shipped.ebx / <n>_rewritten.ebx in /data/OrbiSkate/probe/ebx/.
+// rewrite differs from the shipped bytes, a pair <n>_shipped.ebx / <n>_rewritten.ebx in /data/ProsperoSkate/probe/ebx/.
 // Each shipped file must read, its rewrite must read back to the same instances, imports and values, and the host
 // writer must give the bytes the console one gave.
 //   make modmerge-ebx-test EBX="<dir>/*_shipped.ebx"

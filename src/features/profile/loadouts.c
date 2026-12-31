@@ -234,12 +234,90 @@ static int apply_loadout(const uint32_t *b, uint32_t n, uint64_t dest, const cha
     return !*why;
 }
 
+// The first start with the fork's own mods: the main outfit gets their tee and deck, once. It is saved at once, and what the
+// player picks later is saved and loaded as always. With no saved outfit (a new player, or a save that cannot be read) it is
+// the game's own first outfit, already in `dest`, that gets them.
+#define FIRST_WEAR_FILE "/data/ProsperoSkate/first-wear.txt"
+static const struct {
+    uint32_t slot;
+    const char *asset;
+} k_first_wear[] = {
+    {2890690067u, "Own_TopShirt_Gen_TshirtRelaxed_00021"}, // World Tour White Tee: its prints are its own
+    {0x66071628u, "Own_DeckGraphic_Gen_Popsicle_00029"},   // Solid White
+};
+
+static int first_wear_pending(const char *name, int saved) {
+    OrbisKernelStat there;
+    return strcmp(name, "default") == 0 && cfg_enabled("builtin_mods") && (saved <= 0 || sceKernelStat(FIRST_WEAR_FILE, &there) != 0);
+}
+
+// `from` with those items put on, in `to` (SAVE_DB_MAX_LOADOUT_WORDS). Returns its words, 0 if malformed or neither slot is there.
+static uint32_t put_on_first_wear(const uint32_t *from, uint32_t n, uint32_t *to) {
+    const uint32_t cap = SAVE_DB_MAX_LOADOUT_WORDS;
+    uint32_t p = 1, o = 1, worn = 0;
+    to[0] = from[0];
+    for (uint32_t r = 0; r < from[0]; r++) {
+        if (p + 3 > n || from[p + 2] > 512 || p + 4 + from[p + 2] > n || o + 4 + from[p + 2] > cap)
+            return 0;
+        const uint32_t head = 4 + from[p + 2], items = from[p + head - 1];
+        memcpy(to + o, from + p, head * 4u);
+        p += head, o += head;
+        for (uint32_t i = 0; i < items; i++) {
+            const uint32_t next = next_item(from, p, n);
+            const char *asset = NULL;
+            for (unsigned k = 0; next && k < sizeof(k_first_wear) / sizeof(k_first_wear[0]); k++)
+                if (from[p] == k_first_wear[k].slot)
+                    asset = k_first_wear[k].asset;
+            const uint32_t words = asset ? (uint32_t)(strlen(asset) + 4) / 4 : 0, rest = p + 3 + from[p + 2];
+            if (!next || o + 3 + words + (next - p) > cap)
+                return 0;
+            if (asset) {
+                to[o] = from[p], to[o + 1] = cosmetic_hash(asset), to[o + 2] = words;
+                memset(to + o + 3, 0, words * 4u);
+                memcpy(to + o + 3, asset, strlen(asset));
+                memcpy(to + o + 3 + words, from + rest, (next - rest) * 4u);
+                o += 3 + words + next - rest;
+                worn++;
+            } else {
+                memcpy(to + o, from + p, (next - p) * 4u);
+                o += next - p;
+            }
+            p = next;
+        }
+    }
+    return worn && p == n ? o : 0;
+}
+
+// saved: the words of the saved outfit in `blob`, 0 without one. Returns 1 when the outfit in `dest` is the new one.
+static int first_wear(const char *name, const uint32_t *blob, uint32_t saved, uint64_t dest) {
+    static uint32_t dressed[SAVE_DB_MAX_LOADOUT_WORDS];
+    const char *why = "the outfit has no place for them";
+    while (__sync_lock_test_and_set(&g_loadout_lock, 1))
+        ;
+    uint32_t n = saved;
+    if (!n && (n = read_native_recipes(dest, &why)))
+        blob = g_loadout_blob;
+    const uint32_t words = n ? put_on_first_wear(blob, n, dressed) : 0;
+    __sync_lock_release(&g_loadout_lock);
+    const int ok = words && apply_loadout(dressed, words, dest, &why), kept = ok && save_db_record_loadout(name, dressed, words);
+    if (kept) {
+        const int fd = sceKernelOpen(FIRST_WEAR_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+        if (fd >= 0)
+            sceKernelWrite(fd, "done\n", 5), sceKernelClose(fd);
+    }
+    rs_log("ProsperoSkate: first wear on %s: %s", saved ? "the saved outfit" : "a new player's outfit",
+           kept ? "tee and deck put on" : ok ? "tee and deck put on, not saved" : why);
+    return ok;
+}
+
 static uint8_t load_cosmetic_hook(const char *const *id, uint64_t *dest) {
     static uint32_t blob[SAVE_DB_MAX_LOADOUT_WORDS];
     char name[64] = "";
     if (id)
         read_cstr(stall_u64((uint64_t)id), name, sizeof(name));
     int n = name[0] ? save_db_loadout(name, blob, SAVE_DB_MAX_LOADOUT_WORDS) : 0;
+    if (first_wear_pending(name, n) && first_wear(name, blob, n > 0 ? (uint32_t)n : 0, (uint64_t)dest))
+        return 1;
     if (n <= 0)
         return ((load_cosmetic_fn)g_load_cosmetic_detour.StubPtr)(id, dest);
     const char *why = NULL;

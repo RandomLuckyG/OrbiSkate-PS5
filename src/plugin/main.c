@@ -16,18 +16,22 @@
 #define attr_entry __attribute__((force_align_arg_pointer))
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
+#include "features/world/stream_watch.h"
+#include "features/world/path_guard.h"
 #include "features/assets/game_textures.h"
 #include <time.h>
 #include "features/assets/morph_pool.h"
 #include "features/mods/probe.h"
 #include "features/mods/layer.h"
+#include "features/mods/move_folder.h"
+#include "features/mods/live.h"
 #include "modmerge/modmerge.h"
 #include "core/common.h"
 #include "core/version.h"
 #include "features/coop/net_probe.h"
 #include "features/throwdowns/probe.h"
 #include "features/multiplayer/remote_board.h"
-#include "features/update/update.h"
+#include "features/update/release_check.h"
 #include "features/music/music.h"
 #include "features/render/chunk_guid_guard.h"
 #include "features/world/pool_usage.h"
@@ -42,29 +46,17 @@
 
 // Metadata read by the GoldHEN plugin loader.
 attr_public const char *g_pluginName = "orbiskate";
-attr_public const char *g_pluginDesc = "OrbiSkate";
+attr_public const char *g_pluginDesc = "ProsperoSkate";
 attr_public const char *g_pluginAuth = "OrbiSkate contributors";
 attr_public uint32_t g_pluginVersion = RS_VERSION_HEX;
 
-// Whether this boot is the restart made for a map switch: goto.txt (features/progression/travel.c), still fresh.
-static int restarted_for_a_map(void) {
-    FILE *f = fopen("/data/OrbiSkate/goto.txt", "r");
-    long at = 0;
-    const int got = f && fscanf(f, "%ld", &at) == 1;
-    if (f)
-        fclose(f);
-    return got && (long)time(NULL) - at < 300;
-}
-
-// The one toast of a start, when the mods are in (the merge calls it, src/modmerge/run.cpp). None after a map switch.
+// The one toast of a start, when the mods are in (the merge calls it, src/modmerge/run.cpp).
 void rs_notify_ready(unsigned mods) {
-    if (restarted_for_a_map())
-        return;
     char combo[48], loaded[32] = "", text[200];
     overlay_pad_combo_name(combo, sizeof(combo));
     if (mods)
         snprintf(loaded, sizeof(loaded), "%u mod%s loaded. ", mods, mods == 1 ? "" : "s");
-    snprintf(text, sizeof(text), "OrbiSkate-PS5 " RS_VERSION " ready\n%s%s opens the menu\nBy interverti and Ex, ported by RandomLuckyG",
+    snprintf(text, sizeof(text), "ProsperoSkate " RS_PS5_VERSION " ready\n%s%s opens the menu\nBy RandomLuckyG",
              loaded, combo);
     rs_notify(text);
 }
@@ -79,47 +71,39 @@ static void notify_loaded(void) {
 
 static volatile int g_plugin_inited = 0;
 
-// The console refuses files nine folders under /data: the mods moved one level up, from OrbiSkate/mods (2026-12-30).
-static void move_mods_folder(void) {
-    OrbisKernelStat st;
-    if (sceKernelStat("/data/OrbiSkate/mods", &st) != 0 || sceKernelStat("/data/OrbiSkateMods", &st) == 0)
-        return;
-    const int rc = sceKernelRename("/data/OrbiSkate/mods", "/data/OrbiSkateMods");
-    rs_log("OrbiSkate: mods folder moved to /data/OrbiSkateMods: 0x%x", rc);
-}
-
 static int32_t do_plugin_init(void) {
     if (__sync_lock_test_and_set(&g_plugin_inited, 1))
         return 0;
 
     g_t0_us = sceKernelGetProcessTime();
+    data_move_folder(); // before the log, the first thing written
     rs_log_reset();
-    rs_log("OrbiSkate %s loaded (init called), plugin built %s %s", RS_VERSION, __DATE__, __TIME__);
+    rs_log("ProsperoSkate %s loaded (init called), plugin built %s %s", RS_VERSION, __DATE__, __TIME__);
 
     // Read-only on the game: no hook, no memory write.
     if (!find_main_module()) {
-        rs_log("OrbiSkate: main module not found");
+        rs_log("ProsperoSkate: main module not found");
         return 0;
     }
-    rs_log("OrbiSkate: main module base = 0x%lx, end = 0x%lx", (unsigned long)g_base, (unsigned long)g_seg_end);
+    rs_log("ProsperoSkate: main module base = 0x%lx, end = 0x%lx", (unsigned long)g_base, (unsigned long)g_seg_end);
 
     uintptr_t sig = g_base + ADDR_SIGNATURE_OFFSET;
     if (!readable(sig, sizeof(ADDR_SIGNATURE), NULL, NULL)) {
-        rs_log("OrbiSkate: signature address 0x%lx not readable", (unsigned long)sig);
+        rs_log("ProsperoSkate: signature address 0x%lx not readable", (unsigned long)sig);
         return 0;
     }
     if (memcmp((const void *)sig, ADDR_SIGNATURE, sizeof(ADDR_SIGNATURE)) != 0) {
         const uint8_t *b = (const uint8_t *)sig;
-        rs_log("OrbiSkate: build non supportée (signature at 0x%lx: %02x %02x %02x %02x ...)", (unsigned long)sig,
+        rs_log("ProsperoSkate: build non supportée (signature at 0x%lx: %02x %02x %02x %02x ...)", (unsigned long)sig,
                b[0], b[1], b[2], b[3]);
         return 0;
     }
 #if defined(PS4_VERSION_125)
-    rs_log("OrbiSkate: build 1.25 détectée (signature OK)");
+    rs_log("ProsperoSkate: build 1.25 détectée (signature OK)");
 #elif defined(PS4_VERSION_130)
-    rs_log("OrbiSkate: build 1.30 détectée (signature OK)");
+    rs_log("ProsperoSkate: build 1.30 détectée (signature OK)");
 #else
-    rs_log("OrbiSkate: build 1.29 détectée (signature OK)");
+    rs_log("ProsperoSkate: build 1.29 détectée (signature OK)");
 #endif
     modmerge_init(); // C++ global constructors of the merge code, before anything uses it
     modmerge_selftest();
@@ -127,13 +111,13 @@ static int32_t do_plugin_init(void) {
     // File I/O only, on its own thread: never touches the game.
     if (cfg_enabled("save_db") && !save_db_start((cfg_enabled("local_challenges") ? SAVE_DB_LOAD_CHALLENGES : 0) |
                                                     (cfg_enabled("local_cosmetics") ? SAVE_DB_LOAD_COSMETICS : 0)))
-        rs_log("OrbiSkate: save db: scePthreadCreate failed");
-    // Update of the plugin itself (features/update/): file I/O and HTTP on its own thread, no game call. Returns at once.
-    if (!update_start())
-        rs_log("OrbiSkate: update: scePthreadCreate failed");
+        rs_log("ProsperoSkate: save db: scePthreadCreate failed");
+    // Only tells that a newer release is on GitHub. The original's updater (update.c) installs through GoldHEN: not started here.
+    if (!release_check_start())
+        rs_log("ProsperoSkate: release check: no thread");
     // Discord status (features/discord/): HTTP on its own thread, idle until the console is linked. No game call.
     if (!discord_start())
-        rs_log("OrbiSkate: discord: scePthreadCreate failed");
+        rs_log("ProsperoSkate: discord: scePthreadCreate failed");
     mods_probe_start(); // file I/O only, own thread
     // Online (phase 2, backend/) is not started here: the first session request from the menu starts it.
     verify_sites();
@@ -146,6 +130,7 @@ static int32_t do_plugin_init(void) {
     hook_async_prepare();
     hook_menu_expression();
     hook_menu_execute();
+    path_guard_apply();
     hook_client_update();
     hook_expressions();
     patch_trigger_natives(); // after hook_expressions: needs the running-expression record
@@ -183,7 +168,10 @@ static int32_t do_plugin_init(void) {
     hook_music_ui();            // music_ui
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
     hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
-    move_mods_folder(); // before anything reads the mods
+    mods_move_folder(); // before anything reads the mods
+    if (cfg_enabled("builtin_mods"))
+        mods_install_builtin();
+    hook_composite_ready();     // Leaving a custom map does not hang (exit_stream)
     hook_mods_layer_prefix();   // Patch layer in /mods/patch/ (mods_layer)
     hook_io_profile();          // observe-only: what each level load reads, game package vs /data (io_profile)
     hook_morph_pool();          // morph_pool: before the engine init builds the DingoMorph heaps
@@ -200,10 +188,10 @@ static int32_t do_plugin_init(void) {
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
-        rs_log("OrbiSkate: backend_services slot unreadable");
+        rs_log("ProsperoSkate: backend_services slot unreadable");
         return 0;
     }
-    rs_log("OrbiSkate: backend_services = 0x%lx", (unsigned long)backend_services);
+    rs_log("ProsperoSkate: backend_services = 0x%lx", (unsigned long)backend_services);
 
     // Reached only if the module was found, the signature matched and the read worked.
     notify_loaded(); // starts the icon server; the toast waits for the mods
@@ -219,7 +207,7 @@ int32_t attr_public attr_entry plugin_start(int32_t argc, const char *argv[]) {
     return do_plugin_init();
 }
 
-// Nothing here: module_start runs while the loader is still loading this module (klog: "OrbiSkate loaded" before
+// Nothing here: module_start runs while the loader is still loading this module (klog: "ProsperoSkate loaded" before
 // "[GoldHEN] Loaded Plugin"). Starting the save thread and hooking from there froze the whole process about one start in
 // two (2026-10-18). GoldHEN calls plugin_load once the module is loaded.
 int32_t attr_public module_start(int64_t argc, const void *args) {

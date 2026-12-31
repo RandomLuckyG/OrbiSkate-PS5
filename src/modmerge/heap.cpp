@@ -13,6 +13,10 @@
 extern "C" {
 int sceKernelMapFlexibleMemory(void **addr, size_t len, int prot, int flags);
 int sceKernelMunmap(void *addr, size_t len);
+size_t sceKernelGetDirectMemorySize(void);
+int sceKernelAllocateDirectMemory(long start, long end, size_t len, size_t align, int type, long *phys);
+int sceKernelMapDirectMemory(void **addr, size_t len, int prot, int flags, long phys, size_t align);
+int sceKernelReleaseDirectMemory(long phys, size_t len);
 void *sceLibcMspaceCreate(const char *name, void *base, size_t capacity, unsigned int flag);
 void *sceLibcMspaceMalloc(void *msp, size_t size);
 int sceLibcMspaceFree(void *msp, void *ptr);
@@ -28,12 +32,37 @@ constexpr size_t kHeapSize = 96u << 20;
 std::atomic<void *> g_msp{nullptr};
 std::atomic<char *> g_base{nullptr};
 
+// `len` bytes of flexible memory, else of direct memory (phys then tells where; -1: flexible), which the game may not have
+// taken yet at boot: a map's 45 MiB texture and the flexible memory left (20-47 MiB) do not fit together. nullptr: neither.
+constexpr size_t kPage = 16u << 10;
+void *map_memory(size_t len, long &phys) {
+    void *p = nullptr;
+    phys = -1;
+    if (sceKernelMapFlexibleMemory(&p, len, 0x03 /* CPU read | write */, 0) == 0 && p) return p;
+    long at = 0;
+    if (sceKernelAllocateDirectMemory(0, static_cast<long>(sceKernelGetDirectMemorySize()), len, kPage, 0 /* WB onion */, &at) != 0) return nullptr;
+    p = nullptr;
+    if (sceKernelMapDirectMemory(&p, len, 0x03, 0, at, kPage) != 0 || !p) {
+        sceKernelReleaseDirectMemory(at, len);
+        return nullptr;
+    }
+    static std::atomic<bool> told{false};
+    if (!told.exchange(true)) rs_log("ProsperoSkate: modmerge: flexible memory is out, direct memory taken for the merge");
+    phys = at;
+    return p;
+}
+void unmap_memory(void *p, size_t len, long phys) {
+    sceKernelMunmap(p, len);
+    if (phys >= 0) sceKernelReleaseDirectMemory(phys, len);
+}
+
 // Big blocks (a texture's whole data) get a flexible mapping of their own, given back when freed: in the mspace they
 // failed beside 29 MiB in use (a 13.6 MB texture, std::bad_alloc with a 74 MiB peak in 96, 2026-11-22).
-constexpr size_t kBigBlock = 4u << 20, kPage = 16u << 10, kBigSlots = 96; // 6 merge threads, a few each
+constexpr size_t kBigBlock = 4u << 20, kBigSlots = 96; // 6 merge threads, a few each
 struct Big {
     void *p;
     size_t len;
+    long phys;
 };
 Big g_big[kBigSlots];
 std::atomic_flag g_big_lock = ATOMIC_FLAG_INIT;
@@ -64,9 +93,10 @@ void *map_big(size_t n) {
     BigLock lock;
     for (auto &b : g_big) {
         if (b.p) continue;
-        void *p = nullptr;
-        if (sceKernelMapFlexibleMemory(&p, len, 0x03 /* CPU read | write */, 0) != 0 || !p) return nullptr;
-        b = {p, len};
+        long phys = -1;
+        void *p = map_memory(len, phys);
+        if (!p) return nullptr;
+        b = {p, len, phys};
         return p;
     }
     return nullptr; // every slot taken: the mspace serves it
@@ -76,7 +106,7 @@ bool unmap_big(void *p) {
     BigLock lock;
     for (auto &b : g_big)
         if (b.p == p) {
-            sceKernelMunmap(b.p, b.len);
+            unmap_memory(b.p, b.len, b.phys);
             b = {};
             return true;
         }
@@ -93,6 +123,7 @@ struct Extra {
     char *base;
     void *msp;
     size_t live;
+    long phys;
 };
 Extra g_extra[kExtraSlots];
 
@@ -100,15 +131,16 @@ void *extra_malloc(size_t n) {
     BigLock lock;
     for (auto &e : g_extra) {
         if (!e.msp) {
-            void *base = nullptr;
-            if (sceKernelMapFlexibleMemory(&base, kExtraSize, 0x03 /* CPU read | write */, 0) != 0 || !base) return nullptr;
-            void *msp = sceLibcMspaceCreate("OrbiSkate merge+", base, kExtraSize, 0);
+            long phys = -1;
+            void *base = map_memory(kExtraSize, phys);
+            if (!base) return nullptr;
+            void *msp = sceLibcMspaceCreate("ProsperoSkate merge+", base, kExtraSize, 0);
             if (!msp) {
-                sceKernelMunmap(base, kExtraSize);
+                unmap_memory(base, kExtraSize, phys);
                 return nullptr;
             }
-            e = {static_cast<char *>(base), msp, 0};
-            rs_log("OrbiSkate: modmerge: heap full, %zu MiB more at %p", kExtraSize >> 20, base);
+            e = {static_cast<char *>(base), msp, 0, phys};
+            rs_log("ProsperoSkate: modmerge: heap full, %zu MiB more at %p", kExtraSize >> 20, base);
         }
         if (void *p = sceLibcMspaceMalloc(e.msp, n)) {
             ++e.live;
@@ -198,18 +230,18 @@ extern "C" bool mm_heap_init(void) {
     void *base = nullptr;
     const int r = sceKernelMapFlexibleMemory(&base, kHeapSize, 0x03 /* CPU read | write */, 0);
     if (r != 0 || !base) {
-        rs_log("OrbiSkate: modmerge: heap: map %zu MiB of flexible memory failed rc 0x%08X, staying on libc",
+        rs_log("ProsperoSkate: modmerge: heap: map %zu MiB of flexible memory failed rc 0x%08X, staying on libc",
                kHeapSize >> 20, (unsigned)r);
         return false;
     }
-    void *msp = sceLibcMspaceCreate("OrbiSkate merge", base, kHeapSize, 0);
+    void *msp = sceLibcMspaceCreate("ProsperoSkate merge", base, kHeapSize, 0);
     if (!msp) {
-        rs_log("OrbiSkate: modmerge: heap: sceLibcMspaceCreate failed, staying on libc");
+        rs_log("ProsperoSkate: modmerge: heap: sceLibcMspaceCreate failed, staying on libc");
         return false;
     }
     g_base.store(static_cast<char *>(base), std::memory_order_release);
     g_msp.store(msp, std::memory_order_release);
-    rs_log("OrbiSkate: modmerge: heap: %zu MiB at %p", kHeapSize >> 20, base);
+    rs_log("ProsperoSkate: modmerge: heap: %zu MiB at %p", kHeapSize >> 20, base);
     return true;
 }
 
@@ -219,11 +251,11 @@ extern "C" void mm_heap_trim(void) {
     for (auto &e : g_extra) {
         if (!e.msp) continue;
         if (e.live) {
-            rs_log("OrbiSkate: modmerge: heap: %zu blocks still in the arena at %p, kept", e.live, e.base);
+            rs_log("ProsperoSkate: modmerge: heap: %zu blocks still in the arena at %p, kept", e.live, e.base);
             continue;
         }
-        sceKernelMunmap(e.base, kExtraSize);
-        rs_log("OrbiSkate: modmerge: heap: arena at %p given back", e.base);
+        unmap_memory(e.base, kExtraSize, e.phys);
+        rs_log("ProsperoSkate: modmerge: heap: arena at %p given back", e.base);
         e = {};
     }
 }
@@ -242,7 +274,7 @@ extern "C" bool mm_heap_stats(unsigned long long out[4]) {
 
 void *operator new(size_t n) {
     if (void *p = allocate(n)) return p;
-    rs_log("OrbiSkate: modmerge: allocation of %zu bytes failed", n); // which one runs the merge out
+    rs_log("ProsperoSkate: modmerge: allocation of %zu bytes failed", n); // which one runs the merge out
     throw std::bad_alloc();
 }
 void *operator new[](size_t n) { return ::operator new(n); }

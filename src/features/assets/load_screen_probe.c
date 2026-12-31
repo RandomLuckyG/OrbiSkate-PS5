@@ -87,13 +87,13 @@ static void close_load_screen(void) {
     uint64_t vt = 0, exit_fn = 0;
     if (!read_u64(screen, &vt) || vt != g_base + ADDR_LOAD_SCREEN_VTABLE || !read_u64(vt + 0x28, &exit_fn) ||
         exit_fn != g_base + ADDR_LOAD_SCREEN_EXIT_SLOT || !checked_function("load_screen_exit")) {
-        rs_log("OrbiSkate: load screen: not closed, unexpected object (screen 0x%lx, vtable 0x%lx, exit 0x%lx)",
+        rs_log("ProsperoSkate: load screen: not closed, unexpected object (screen 0x%lx, vtable 0x%lx, exit 0x%lx)",
                (unsigned long)screen, (unsigned long)vt, (unsigned long)exit_fn);
         return;
     }
-    rs_log("OrbiSkate: [+%lu ms] load screen: closing it on '%s'", elapsed_ms(), g_destination);
+    rs_log("ProsperoSkate: [+%lu ms] load screen: closing it on '%s'", elapsed_ms(), g_destination);
     ((void (*)(uint64_t, uint32_t, int))exit_fn)(screen, 0xaa041e8a, 0); // ExitFromEntity
-    rs_log("OrbiSkate: load screen: exit returned");
+    rs_log("ProsperoSkate: load screen: exit returned");
 #endif
 }
 
@@ -111,7 +111,7 @@ static void *load_watch(void *arg) {
         if (!since || since == told || elapsed_ms() - since < LOAD_STUCK_MS)
             continue;
         told = since;
-        rs_log("OrbiSkate: custom map: not loaded after %d s", LOAD_STUCK_MS / 1000);
+        rs_log("ProsperoSkate: custom map: not loaded after %d s", LOAD_STUCK_MS / 1000);
     }
     return arg;
 }
@@ -148,13 +148,13 @@ void load_screen_tick(uint32_t client_state) {
             black_since = elapsed_ms();
         if (elapsed_ms() - black_since >= 3000 && (!black_told || elapsed_ms() - black_told >= 45000)) {
             black_told = elapsed_ms(), was_black = 1;
-            rs_log("OrbiSkate: [+%lu ms] custom map: the screen is black", elapsed_ms());
+            rs_log("ProsperoSkate: [+%lu ms] custom map: the screen is black", elapsed_ms());
         }
     } else {
         black_since = 0;
         if (was_black) {
             was_black = 0, black_told = 0;
-            rs_log("OrbiSkate: [+%lu ms] custom map: the picture is back", elapsed_ms());
+            rs_log("ProsperoSkate: [+%lu ms] custom map: the picture is back", elapsed_ms());
             if (stage == WAIT_LEVEL)
                 stage = DONE; // it came by itself (bedroom, 64 s): nothing to close, no weather flip
         }
@@ -166,13 +166,13 @@ void load_screen_tick(uint32_t client_state) {
     } else if (stage == CLOSED && waited >= 3000 && rs_time_of_day_available()) {
         chosen = rs_time_of_day();
         rs_time_of_day_show(chosen == 2 ? 3 : 2); // not kept: closing the game here must not lose the player's choice
-        rs_log("OrbiSkate: [+%lu ms] custom map: time of day changed (chosen %d)", elapsed_ms(), chosen);
+        rs_log("ProsperoSkate: [+%lu ms] custom map: time of day changed (chosen %d)", elapsed_ms(), chosen);
         stage = CHANGED, since = elapsed_ms();
     } else if (stage == CHANGED && waited >= 3000) {
         if (!chosen)
             chosen = 7; // Default showed black: Weather day instead
         rs_time_of_day_show(chosen); // the second change, back to the player's own
-        rs_log("OrbiSkate: [+%lu ms] custom map: time of day back to %d", elapsed_ms(), chosen);
+        rs_log("ProsperoSkate: [+%lu ms] custom map: time of day back to %d", elapsed_ms(), chosen);
         stage = DONE;
     }
 }
@@ -183,17 +183,19 @@ void load_screen_tick(uint32_t client_state) {
 typedef void (*transition_in_fn)(void *, uint64_t *, void *, void *);
 static Detour g_transition_in;
 static volatile int g_transition_in_on;
+volatile unsigned long g_transition_in_ms; // when the picture last came in, on elapsed_ms(): the loading is over
 #define CUSTOM_QUALITY_WAIT_S 3.0f
 
 static void transition_in_hook(void *self, uint64_t *asset_ref, void *caller, void *d) {
     const uint64_t asset = asset_ref ? *asset_ref & ~4ull : 0;
+    g_transition_in_ms = elapsed_ms();
     float *timeout = NULL, was = 0;
     if (asset && readable(asset + 0x30, 8, NULL, NULL)) {
         const uint32_t level = *(const volatile uint32_t *)(asset + 0x30);
         timeout = (float *)(asset + 0x34), was = *timeout;
         const float wait = cfg_enabled("map_wait_1s") ? 1.0f : CUSTOM_QUALITY_WAIT_S; // 1 s: not yet tried
         const int cut = level && was > wait && cfg_enabled("fast_map_fade") && travel_is_custom_map(g_destination);
-        rs_log("OrbiSkate: [+%lu ms] transition in: world quality %u, timeout %.1f s%s ('%s')", elapsed_ms(), level, (double)was,
+        rs_log("ProsperoSkate: [+%lu ms] transition in: world quality %u, timeout %.1f s%s ('%s')", elapsed_ms(), level, (double)was,
                cut ? ", cut short" : "", g_destination);
         if (cut)
             *timeout = wait, g_wait_cut = 1;
@@ -220,7 +222,7 @@ static uint64_t find_row_hook(uint64_t self) {
         uint64_t name = row ? stall_u64(row + 24) : 0;
         char n[96] = "";
         read_cstr(name, n, sizeof(n));
-        rs_log("OrbiSkate: [+%lu ms] load screen row finder: boot %d destination '%s' names '%s' / '%s' -> row 0x%lx '%s'", elapsed_ms(), boot,
+        rs_log("ProsperoSkate: [+%lu ms] load screen row finder: boot %d destination '%s' names '%s' / '%s' -> row 0x%lx '%s'", elapsed_ms(), boot,
                g_destination, a, b, (unsigned long)row, n);
     }
     return row;

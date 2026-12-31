@@ -14,6 +14,7 @@
 // Disarmed (no fresh flight velocity, no boost pending), the hook only counts the call and forwards.
 
 #include "core/common.h"
+#include "features/skater/tuning.h"
 #include "features/skater/noclip.h"
 #include "features/skater/freecam.h"
 #include "features/skater/no_bail.h"
@@ -101,7 +102,7 @@ static int resolve(uint64_t core, Flight *f) {
                 f->board_parts = 0;
         static int logged;
         if (!logged && (logged = 1))
-            rs_log("OrbiSkate: noclip: board physics 0x%lx (vtable +0x%lx) bodies 0x%lx: %s", (unsigned long)bphys,
+            rs_log("ProsperoSkate: noclip: board physics 0x%lx (vtable +0x%lx) bodies 0x%lx: %s", (unsigned long)bphys,
                    (unsigned long)(u64_at(bphys) - g_base), (unsigned long)bparts, f->board_parts ? "9 owned bodies" : "owner MISMATCH");
     }
     return 1;
@@ -175,7 +176,7 @@ static void apply_boost(const Flight *f) {
             sv[1] = add[1];
     }
     write_bodies(f, add, 1);
-    rs_log("OrbiSkate: [+%lu ms] noclip: boost forward %.1f up %.1f (core 0x%lx, substate %u)", elapsed_ms(),
+    rs_log("ProsperoSkate: [+%lu ms] noclip: boost forward %.1f up %.1f (core 0x%lx, substate %u)", elapsed_ms(),
            (double)g_boost_forward, (double)g_boost_up, (unsigned long)f->core, (unsigned)g_substate);
 }
 
@@ -215,7 +216,7 @@ static void ride(const Flight *f, const float in[3]) {
     }
     write_bodies(f, v, 0);
     if (__sync_add_and_fetch(&g_steps, 1) == 1)
-        rs_log("OrbiSkate: [+%lu ms] noclip: first flight step (riding), core 0x%lx v=(%.1f, %.1f, %.1f)", elapsed_ms(), (unsigned long)f->core,
+        rs_log("ProsperoSkate: [+%lu ms] noclip: first flight step (riding), core 0x%lx v=(%.1f, %.1f, %.1f)", elapsed_ms(), (unsigned long)f->core,
                (double)v[0], (double)v[1], (double)v[2]);
     g_reason = "flying (on the board)";
 }
@@ -391,7 +392,7 @@ static void revert_judge(uint64_t core) {
     int fire = outcome[0] == 'b';
     static unsigned s_logged;
     if (s_logged++ < 200)
-        rs_log("OrbiSkate: [+%lu ms] revert_boost: %s (spin %.0f, board offset %.0f, board rotation %.0f%s, speed %.1f, added %.2f, "
+        rs_log("ProsperoSkate: [+%lu ms] revert_boost: %s (spin %.0f, board offset %.0f, board rotation %.0f%s, speed %.1f, added %.2f, "
                "air %lu ms, %u -> %u)",
                elapsed_ms(), outcome, (double)spin, (double)offset, (double)rotation, g_rv.board_valid ? "" : " unread", (double)speed,
                (double)(fire ? added : 0.0f), (unsigned long)g_rv.air_ms, (unsigned)g_rv.last_air, (unsigned)g_rv.to);
@@ -419,6 +420,7 @@ static void physics_pre_hook(uint64_t core) {
     float in[3] = {0, 0, 0};
     int flying = 0, active = 0, riding = 0;
     rs_no_bail_reset_causes(core);
+    rs_tuning_refresh_core(core);
     ((core_fn)g_pre_detour.StubPtr)(core); // the state the update will run is chosen here
     g_step.core = 0;
     __sync_add_and_fetch(&g_calls, 1);
@@ -442,6 +444,34 @@ static void physics_pre_hook(uint64_t core) {
     g_step.core = core;
 }
 
+// A jump on foot starts with the speed for jump.BaseJumpHeight, but with steps of 1/60 s the game's Falling starts at 0 and the
+// jump is a third as high (notes/re/skater_physics_tuning.md, "The jump on foot at 60 fps"). The body is on its way up then: that
+// tells a jump from a step off an edge. At 30 fps the jump is the game's own.
+#define JUMP_LIFT 0.19f // m: what the 30 fps jump rises over the tuning's height (0.92 for 0.73)
+static void jump_start(uint64_t core) {
+    static uint64_t last;
+    static uint32_t was;
+    Flight f;
+    if (!cfg_enabled("jump_60") || !resolve(core, &f) || !offboard(&f)) {
+        last = 0;
+        return;
+    }
+    float *sv = substate_velocity(&f);
+    const uint32_t now = g_substate, before = last == core ? was : 3;
+    last = core, was = now;
+    if (now != 3 || before == 3 || !sv || !(f.dt > 0.0f) || f.dt > 0.025f)
+        return;
+    const float body = *(const volatile float *)(f.parts + ADDR_BODY_SIZE + ADDR_BODY_VELOCITY + 4);
+    const float gravity = -sv[1] / f.dt, height = rs_tuning_jump_height() + JUMP_LIFT;
+    const int jump = body > 2.5f && gravity > 2.0f && gravity < 40.0f; // one step of falling from 0: the start was lost
+    if (jump)
+        sv[1] = sqrtf(2.0f * gravity * height);
+    static int told;
+    if (told++ < 12)
+        rs_log("ProsperoSkate: [+%lu ms] jump_60: off the ground, from %u, body up %.2f, gravity %.1f, height %.2f: %s %.2f", elapsed_ms(), (unsigned)before,
+               (double)body, (double)gravity, (double)height, jump ? "starts with" : "left at", (double)sv[1]);
+}
+
 // After the movement update (the call that follows it in the core's update): ReSkate's post-update writes.
 static void physics_post_hook(uint64_t core) {
     rs_no_bail_reset_causes(core); // before the animation publishes the causes
@@ -451,6 +481,7 @@ static void physics_post_hook(uint64_t core) {
         flight_after(&g_step.f, g_step.in, g_step.flying, g_step.active, g_step.riding);
     }
     revert_judge(core);
+    jump_start(core);
     ((core_fn)g_post_detour.StubPtr)(core);
 }
 
@@ -492,7 +523,7 @@ static uint64_t motion_apply_hook(uint64_t rig) {
                 static uint64_t s_far_ms;
                 if (ok != 2 || elapsed_ms() - s_far_ms >= 1000)
                     s_far_ms = elapsed_ms(),
-                    rs_log("OrbiSkate: noclip: motion target %s: root (%.2f %.2f %.2f) last target (%.2f %.2f %.2f) substate %u",
+                    rs_log("ProsperoSkate: noclip: motion target %s: root (%.2f %.2f %.2f) last target (%.2f %.2f %.2f) substate %u",
                            ok == 2 ? "anchored on the LAST TARGET (root over 3 m away)" : "overridden", (double)root[0], (double)root[1],
                            (double)root[2], (double)last[0], (double)last[1], (double)last[2], (unsigned)g_substate);
             }
@@ -551,7 +582,7 @@ static void flight_after(const Flight *fp, const float in[3], int flying, int ac
         if (now - s_pos_ms >= 250) {
             const float *t = (const float *)(f.rig + ADDR_RIG_TARGET + 0x30), *b = (const float *)(f.parts + ADDR_BODY_SIZE + 0x50);
             s_pos_ms = now;
-            rs_log("OrbiSkate: noclip: step v (%.1f %.1f %.1f) dt %.4f substate %u target (%.2f %.2f %.2f) root (%.2f %.2f %.2f) body1 "
+            rs_log("ProsperoSkate: noclip: step v (%.1f %.1f %.1f) dt %.4f substate %u target (%.2f %.2f %.2f) root (%.2f %.2f %.2f) body1 "
                    "(%.2f %.2f %.2f) motion overrides %lu",
                    (double)v[0], (double)v[1], (double)v[2], (double)f.dt, (unsigned)g_substate, (double)t[0], (double)t[1], (double)t[2],
                    (double)root[0], (double)root[1], (double)root[2], (double)b[0], (double)b[1], (double)b[2],
@@ -559,7 +590,7 @@ static void flight_after(const Flight *fp, const float in[3], int flying, int ac
         }
     }
     if (__sync_add_and_fetch(&g_steps, 1) == 1)
-        rs_log("OrbiSkate: [+%lu ms] noclip: first flight step, core 0x%lx substate %u v=(%.1f, %.1f, %.1f)", elapsed_ms(),
+        rs_log("ProsperoSkate: [+%lu ms] noclip: first flight step, core 0x%lx substate %u v=(%.1f, %.1f, %.1f)", elapsed_ms(),
                (unsigned long)f.core, (unsigned)g_substate, (double)v[0], (double)v[1], (double)v[2]);
     g_reason = 0;
 }
@@ -570,7 +601,7 @@ static int slot_is(uint64_t vtable, uint64_t slot, uint64_t function) {
     uint64_t at = g_base + vtable + slot;
     if (readable(at, 8, NULL, NULL) && u64_at(at) == g_base + function)
         return 1;
-    rs_log("OrbiSkate: noclip: vtable 0x%lx slot +0x%lx is not 0x%lx: layout MISMATCH", (unsigned long)vtable, (unsigned long)slot,
+    rs_log("ProsperoSkate: noclip: vtable 0x%lx slot +0x%lx is not 0x%lx: layout MISMATCH", (unsigned long)vtable, (unsigned long)slot,
            (unsigned long)function);
     return 0;
 }
@@ -598,12 +629,12 @@ void hook_noclip(void) {
         return;
     if (!cfg_enabled("noclip_hooks")) {
         g_reason = "noclip_hooks=0";
-        rs_log("OrbiSkate: noclip_hooks disabled (noclip_hooks=0)");
+        rs_log("ProsperoSkate: noclip_hooks disabled (noclip_hooks=0)");
         return;
     }
     if (!find_site("physics_update") || !find_site("core_physics_pre") || !find_site("core_physics_post") || !layout_matches()) {
         g_reason = "game layout mismatch";
-        rs_log("OrbiSkate: noclip: off-board layout not verified, nothing hooked");
+        rs_log("ProsperoSkate: noclip: off-board layout not verified, nothing hooked");
         return;
     }
     install_logging_hook("noclip_hooks", "core_physics_post", &g_post_detour, (void *)physics_post_hook, post_displaced,
@@ -627,7 +658,7 @@ void hook_noclip(void) {
             apply_patch("noclip_motion_apply", "noclip_hooks", at, motion_displaced, sizeof(motion_displaced), at, patch, sizeof(patch));
             g_motion_hooked = memcmp((const void *)at, patch, sizeof(patch)) == 0;
         }
-        rs_log("OrbiSkate: noclip: motion target hook %s", g_motion_hooked ? "installed (by hand)" : "NOT installed, the flight keeps the native target (bodies only)");
+        rs_log("ProsperoSkate: noclip: motion target hook %s", g_motion_hooked ? "installed (by hand)" : "NOT installed, the flight keeps the native target (bodies only)");
     }
     g_layout_ok = g_hooked;
     g_reason = g_hooked ? "ready (noclip off)" : "hook install failed";
@@ -677,7 +708,7 @@ void noclip_tick(uint64_t client) {
     uint64_t now = sceKernelGetProcessTime();
     if (now - s_diag_us > 2000000u) { // ponytail: diagnostic while noclip is not confirmed on console, drop once it is
         s_diag_us = now;
-        rs_log("OrbiSkate: noclip: %s, v (%.1f, %.1f, %.1f), substate %u, physics calls %lu, flight steps %lu",
+        rs_log("ProsperoSkate: noclip: %s, v (%.1f, %.1f, %.1f), substate %u, physics calls %lu, flight steps %lu",
                g_reason ? (const char *)g_reason : "flying", (double)v[0], (double)v[1], (double)v[2], (unsigned)g_substate,
                (unsigned long)g_calls, (unsigned long)g_steps);
     }
@@ -703,7 +734,7 @@ void rs_noclip_set_armed(int on) {
     g_vel_until = 0;
     g_armed = on && g_hooked;
     g_reason = g_armed ? "armed" : (g_hooked ? "ready (noclip off)" : "hooks not installed");
-    rs_log("OrbiSkate: [+%lu ms] noclip: %s", elapsed_ms(), (const char *)g_reason);
+    rs_log("ProsperoSkate: [+%lu ms] noclip: %s", elapsed_ms(), (const char *)g_reason);
 }
 
 int rs_noclip_armed(void) { return g_armed; }
@@ -720,7 +751,7 @@ void rs_skater_boost(float forward, float up) {
 
 #else // no off-board layout for this game version
 
-void hook_noclip(void) { rs_log("OrbiSkate: noclip: no off-board layout for this game version, nothing hooked"); }
+void hook_noclip(void) { rs_log("ProsperoSkate: noclip: no off-board layout for this game version, nothing hooked"); }
 void rs_noclip_fill_status(RsNoclipStatus *out) {
     memset(out, 0, sizeof(*out));
     snprintf(out->status, sizeof(out->status), "not available on this game version");

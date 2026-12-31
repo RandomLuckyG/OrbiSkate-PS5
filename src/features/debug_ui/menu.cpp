@@ -16,6 +16,7 @@ extern "C" {
 #include "features/profile/save_db.h"
 #include "features/profile/placements.h"
 #include "features/profile/park_editor.h"
+#include "core/version.h"
 #include "features/profile/worn_items.h"
 #include "features/progression/bus_stops.h"
 #include "features/progression/challenges.h"
@@ -24,9 +25,10 @@ extern "C" {
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
 #include "features/skater/dark_pop.h"
+#include "features/skater/tuning.h"
 #include "features/skater/freecam.h"
 #include "features/multiplayer/spectate.h"
-#include "features/update/update.h"
+#include "features/update/release_check.h"
 #include "features/multiplayer/voice.h"
 #include "features/music/music.h"
 #include "features/mods/live.h"
@@ -37,6 +39,7 @@ extern "C" {
 #include "features/skater/score_hud.h"
 #include "features/skater/speed_hud.h"
 #include "features/render/fps60.h"
+#include "features/performance/performance.h"
 #include "features/overlay/overlay.h"
 #include "features/replay/video_export.h"
 #include "features/replay/key_smooth.h"
@@ -97,7 +100,7 @@ static const char *const k_page_subtitles[PAGE_COUNT] = {
     "Make the park yours.",
     "Ride it your way.",
     "Tune it. Drill it.",
-    "What OrbiSkate adds to skate.",
+    "What ProsperoSkate adds to skate.",
     "Bring your crew.",
     "Pick up where you want.",
     "Bring your own.",
@@ -241,8 +244,12 @@ static void arrows(ImDrawList *draw, ImVec2 at, ImVec2 end, bool lit) {
     draw->AddTriangleFilled(ImVec2(end.x - px(16), mid), ImVec2(end.x - px(16) - s, mid - s), ImVec2(end.x - px(16) - s, mid + s), colour);
 }
 
+static const char k_wip[] = "WIP"; // small and red under a switch that works only in part
+static const ImU32 wip_red = IM_COL32(235, 64, 64, 255);
+
 // A tall row, its switch at the right end. Returns true when pressed (value flipped).
-static bool toggle_row(const char *label, const char *hint, bool &value, bool available = true, const char *unavailable = k_not_yet) {
+static bool toggle_row(const char *label, const char *hint, bool &value, bool available = true, const char *unavailable = k_not_yet,
+                       bool wip = false) {
     ImGui::PushID(label);
     ImGui::BeginDisabled(!available);
     const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -259,7 +266,9 @@ static bool toggle_row(const char *label, const char *hint, bool &value, bool av
     console_frame(draw, at, end, focused, !shown);
     const ImVec2 text = s_bold->CalcTextSizeA(px(17), FLT_MAX, 0, label);
     draw->PushClipRect(at, ImVec2(end.x - px(110), end.y), true);
-    draw->AddText(s_bold, px(17), ImVec2(at.x + px(18), at.y + (height - text.y) * .5f), shown ? paper : muted, label);
+    draw->AddText(s_bold, px(17), ImVec2(at.x + px(18), wip ? at.y + px(9) : at.y + (height - text.y) * .5f), shown ? paper : muted, label);
+    if (wip)
+        draw->AddText(s_bold, px(12), ImVec2(at.x + px(18), at.y + px(31)), wip_red, k_wip);
     draw->PopClipRect();
     // What it is now on the right, as the pause menu's settings show it: blue, white under the focus.
     const char *state = available ? (value ? "ON" : "OFF") : unavailable;
@@ -289,7 +298,7 @@ static bool choice_row(const char *label, const char *hint, int &index, const ch
     draw->AddText(s_bold, px(17), ImVec2(at.x + px(18), at.y + (height - text.y) * .5f), paper, label);
     const char *state = names[index];
     const ImVec2 size = s_bold->CalcTextSizeA(px(17), FLT_MAX, 0, state);
-    draw->AddText(s_bold, px(17), ImVec2(end.x - px(24) - size.x, at.y + (height - size.y) * .5f), focused ? paper : blue, state);
+    draw->AddText(s_bold, px(17), ImVec2(end.x - px(24) - size.x, at.y + (height - size.y) * .5f), focused ? paper : strcmp(state, "OFF") ? blue : muted, state);
     ImGui::PopID();
     return clicked;
 }
@@ -446,11 +455,63 @@ static bool primary_button(const char *label, bool enabled = true, const char *h
     return button_row(label, &button, 1) == 0;
 }
 
-// A row of a list (a map, a challenge): its name, something about it at the right end.
-static bool list_row(const char *id, const char *text, const char *side, bool current, bool enabled) {
+// The lists' thumbnails: decoded once, the least recently drawn slot reused. More slots than a page has rows.
+// id: a mod of the catalog (its icon is downloaded), or with is_file a PNG file on the console.
+enum { kThumb = 96, kThumbs = 40 };
+static ImTextureData *thumb_of(const char *id, bool is_file = false) {
+    static struct {
+        char id[128];
+        ImTextureData *tex;
+        bool missing; // a file that cannot be read: not tried again while its row is drawn
+        uint32_t pixels[kThumb * kThumb];
+        int used;
+    } slot[kThumbs];
+    const int frame = ImGui::GetFrameCount();
+    int oldest = 0;
+    for (int i = 0; i < kThumbs; i++) {
+        if (slot[i].id[0] && !strcmp(slot[i].id, id)) {
+            slot[i].used = frame;
+            return slot[i].missing ? nullptr : slot[i].tex;
+        }
+        if (slot[i].used < slot[oldest].used)
+            oldest = i;
+    }
+    static int decoded_at;
+    char path[192];
+    // One decode per frame: a whole page at once would stall the overlay thread.
+    if (decoded_at == frame || (!is_file && !mods_icon_path(id, path, sizeof(path))))
+        return nullptr;
+    decoded_at = frame;
+    auto &s = slot[oldest];
+    static uint32_t pixels[kThumb * kThumb];
+    if (!rs_ui_thumb(is_file ? id : path, pixels, kThumb)) {
+        if (is_file)
+            snprintf(s.id, sizeof(s.id), "%s", id), s.missing = true, s.used = frame;
+        return nullptr;
+    }
+    s.missing = false;
+    memcpy(s.pixels, pixels, sizeof(pixels));
+    snprintf(s.id, sizeof(s.id), "%s", id);
+    s.used = frame;
+    if (!s.tex) {
+        s.tex = IM_NEW(ImTextureData)();
+        s.tex->Format = ImTextureFormat_RGBA32, s.tex->Width = s.tex->Height = kThumb, s.tex->BytesPerPixel = 4;
+        s.tex->Pixels = (unsigned char *)s.pixels;
+        s.tex->SetTexID((ImTextureID)(uintptr_t)s.tex), s.tex->SetStatus(ImTextureStatus_OK);
+    }
+    return s.tex;
+}
+
+// A row of a list (a map, a challenge): its name, something about it at the right end. picture: a PNG file shown at the left,
+// "" for a row without one in a list that has them; wide: the middle of a 320 x 190 picture instead of all of a square one.
+// mark: what the right end says is good news (on, done), in the menu's blue; MARK_HERE: the map we are on, a green outline
+// and "YOU ARE HERE" on green.
+enum RowMark { MARK_NONE, MARK_ON, MARK_HERE };
+static bool list_row(const char *id, const char *text, const char *side, bool current, bool enabled, const char *picture = nullptr,
+                     bool wide = false, RowMark mark = MARK_NONE) {
     ImGui::PushID(id);
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float width = ImGui::GetContentRegionAvail().x, height = px(48);
+    const float width = ImGui::GetContentRegionAvail().x, height = px(picture ? 72 : 48), icon = px(60);
     ImGui::BeginDisabled(!enabled);
     const bool clicked = ImGui::InvisibleButton("##row", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
     ImGui::EndDisabled();
@@ -464,56 +525,52 @@ static bool list_row(const char *id, const char *text, const char *side, bool cu
     ImDrawList *draw = ImGui::GetWindowDrawList();
     const ImVec2 end(at.x + width, at.y + height);
     rough_rect(draw, at, end, lit ? blue : current ? paper : IM_COL32(26, 26, 26, 200), (unsigned)ImGui::GetItemID() & 0xfff);
-    const ImU32 text_ink = lit ? paper : current ? black : enabled ? paper : muted;
-    const ImVec2 side_size = s_body->CalcTextSizeA(px(15), FLT_MAX, 0, side);
-    draw->PushClipRect(at, ImVec2(end.x - side_size.x - px(36), end.y), true);
-    draw->AddText(s_bold, px(17), ImVec2(at.x + px(18), at.y + (height - px(17)) * .5f), text_ink, text);
+    const bool here = mark == MARK_HERE;
+    const ImU32 green = IM_COL32(57, 255, 20, 255);
+    const ImU32 text_ink = lit ? paper : current ? black : enabled || here ? paper : muted;
+    ImFont *side_font = mark ? s_bold : s_body;
+    const float side_px = here ? px(22) : px(15);
+    const ImVec2 side_size = side_font->CalcTextSizeA(side_px, FLT_MAX, 0, side);
+    float left = at.x + px(18);
+    if (picture) {
+        const ImVec2 corner(at.x + px(8), at.y + (height - icon) * .5f), far(corner.x + icon, corner.y + icon);
+        const float cut = wide ? (1.f - 190.f / 320.f) * .5f : 0.f;
+        if (ImTextureData *tex = picture[0] ? thumb_of(picture, true) : nullptr)
+            draw->AddImage(ImTextureRef((ImTextureID)(uintptr_t)tex), corner, far, ImVec2(cut, 0), ImVec2(1.f - cut, 1),
+                           enabled || here ? IM_COL32_WHITE : IM_COL32(120, 120, 120, 255));
+        else {
+            draw->AddRectFilled(corner, far, IM_COL32(44, 46, 52, 255)); // no picture: the name's first letter
+            const char letter[2] = {text[0], 0};
+            const ImVec2 ls = s_bold->CalcTextSizeA(px(30), FLT_MAX, 0, letter);
+            draw->AddText(s_bold, px(30), ImVec2(corner.x + (icon - ls.x) * .5f, corner.y + (icon - ls.y) * .5f), muted, letter);
+        }
+        left = far.x + px(14);
+    }
+    const float side_gap = here ? px(32) : px(18); // the green label keeps clear of the row's green outline
+    draw->PushClipRect(at, ImVec2(end.x - side_size.x - side_gap - px(18), end.y), true);
+    draw->AddText(s_bold, px(17), ImVec2(left, at.y + (height - px(17)) * .5f), text_ink, text);
     draw->PopClipRect();
-    draw->AddText(s_body, px(15), ImVec2(end.x - side_size.x - px(18), at.y + (height - side_size.y) * .5f),
-                  lit ? paper : current ? IM_COL32(40, 40, 40, 255) : muted, side);
+    const ImVec2 side_at(end.x - side_size.x - side_gap, at.y + (height - side_size.y) * .5f);
+    if (here) {
+        draw->AddRect(at, end, green, 0, 0, px(3));
+        draw->AddRectFilled(ImVec2(side_at.x - px(12), side_at.y - px(6)), ImVec2(end.x - side_gap + px(12), side_at.y + side_size.y + px(6)), green);
+    }
+    draw->AddText(side_font, side_px, side_at,
+                  here ? black : lit ? paper : current ? IM_COL32(40, 40, 40, 255) : mark ? blue : muted, side);
     ImGui::PopID();
     return clicked && enabled;
 }
 
-// The catalog's thumbnails: decoded once, the least recently drawn slot reused. More slots than a page has rows.
-enum { kThumb = 96, kThumbs = 40 };
-static ImTextureData *thumb_of(const char *id) {
-    static struct {
-        char id[72];
-        ImTextureData *tex;
-        uint32_t pixels[kThumb * kThumb];
-        int used;
-    } slot[kThumbs];
-    const int frame = ImGui::GetFrameCount();
-    int oldest = 0;
-    for (int i = 0; i < kThumbs; i++) {
-        if (slot[i].tex && !strcmp(slot[i].id, id)) {
-            slot[i].used = frame;
-            return slot[i].tex;
-        }
-        if (slot[i].used < slot[oldest].used)
-            oldest = i;
-    }
-    static int decoded_at;
-    char path[192];
-    // One decode per frame: a whole page at once would stall the overlay thread.
-    if (decoded_at == frame || !mods_icon_path(id, path, sizeof(path)))
-        return nullptr;
-    decoded_at = frame;
-    auto &s = slot[oldest];
-    static uint32_t pixels[kThumb * kThumb];
-    if (!rs_ui_thumb(path, pixels, kThumb))
-        return nullptr;
-    memcpy(s.pixels, pixels, sizeof(pixels));
-    snprintf(s.id, sizeof(s.id), "%s", id);
-    s.used = frame;
-    if (!s.tex) {
-        s.tex = IM_NEW(ImTextureData)();
-        s.tex->Format = ImTextureFormat_RGBA32, s.tex->Width = s.tex->Height = kThumb, s.tex->BytesPerPixel = 4;
-        s.tex->Pixels = (unsigned char *)s.pixels;
-        s.tex->SetTexID((ImTextureID)(uintptr_t)s.tex), s.tex->SetStatus(ImTextureStatus_OK);
-    }
-    return s.tex;
+// "owner-Some_Mod" as a title: "Some Mod   by owner".
+static void mod_title(const char *name, char *out, size_t size) {
+    const char *dash = strchr(name, '-');
+    if (dash && dash != name && dash[1])
+        snprintf(out, size, "%s   by %.*s", dash + 1, (int)(dash - name), name);
+    else
+        snprintf(out, size, "%s", name);
+    for (char *c = out; *c; c++)
+        if (*c == '_')
+            *c = ' ';
 }
 
 // A catalog row: the mod's icon, its name, version and whether it is installed. Returns true when pressed.
@@ -577,7 +634,8 @@ static void end_card(void) {
 // A switch kept in RS_CONFIG (saved to menu.ini by cfg_set).
 static bool cfg_toggle(const char *label, const char *hint, const char *key) {
     bool on = cfg_enabled(key) != 0;
-    if (!toggle_row(label, hint, on))
+    const bool locked = cfg_locked(key) != 0;
+    if (!toggle_row(label, locked ? "Not available yet on PS5." : hint, on, !locked, on ? "ON" : "OFF"))
         return false;
     cfg_set(key, on ? 1 : 0);
     return true;
@@ -671,7 +729,7 @@ static void end_tabs(void) {
 
 // A HOME tile in the pause menu's look: its name at the top, what it is now (ON, OFF) or the page it opens under it.
 static bool home_tile(const char *id, const char *name, const char *value, ImVec2 size, bool enabled, bool on, const char *hint,
-                      bool big_value = true) {
+                      bool big_value = true, bool wip = false) {
     ImGui::BeginDisabled(!enabled);
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
@@ -690,6 +748,8 @@ static bool home_tile(const char *id, const char *name, const char *value, ImVec
     const ImU32 value_ink = !enabled ? muted : lit ? paper : on ? blue : paper;
     draw->AddText(big_value ? s_bold : s_body, value_size, ImVec2(at.x + px(18), end.y - px(16) - value_size), value_ink, value, nullptr,
                   size.x - px(36));
+    if (wip)
+        draw->AddText(s_bold, px(12), ImVec2(at.x + px(18), end.y - px(15)), wip_red, k_wip);
     draw->PopClipRect();
     return enabled && pressed;
 }
@@ -710,97 +770,95 @@ static void draw_home_page(void) {
     const ImVec2 size(width, px(96));
 
     // ---- the switches people reach for while skating
+    const ImVec2 small((ImGui::GetContentRegionAvail().x - gap * 5) / 6, size.y); // six in one row
+    auto quick = [&](int column) { ImGui::SameLine(left + (small.x + gap) * (float)column); };
     heading("QUICK");
     const int tod = rs_time_of_day();
-    if (home_tile("##time", "TIME OF DAY", k_times[tod], size, rs_time_of_day_available() != 0, tod != 0,
+    if (home_tile("##time", "TIME OF DAY", k_times[tod], small, rs_time_of_day_available() != 0, tod != 0,
                   "Press Cross to change the time of day. Default follows the level's own."))
         rs_time_of_day_set((tod + 1) % 8);
-    place(1);
+    quick(1);
     const bool noclip = rs_skater_noclip() != 0;
-    if (home_tile("##noclip", "NOCLIP", noclip ? "ON" : "OFF", size, true, noclip, "Fly with the normal player camera, through anything."))
+    if (home_tile("##noclip", "NOCLIP", noclip ? "ON" : "OFF", small, true, noclip, "Fly with the normal player camera, through anything."))
         rs_skater_set_noclip(noclip ? 0 : 1);
-    place(2);
+    quick(2);
     const bool no_bail = rs_skater_no_bail() != 0;
-    if (home_tile("##no-bail", "NO BAIL", no_bail ? "ON" : "OFF", size, rs_skater_no_bail_ready() != 0, no_bail, "Never wipe out."))
+    if (home_tile("##no-bail", "NO BAIL", no_bail ? "ON" : "OFF", small, rs_skater_no_bail_ready() != 0, no_bail,
+                  "Fewer wipeouts. Work in progress: you can still fall.", true, true))
         rs_skater_set_no_bail(no_bail ? 0 : 1);
-    place(3);
+    quick(3);
     const bool hud_hidden = rs_skater_hud_hidden() != 0;
-    if (home_tile("##hide-hud", "HIDE HUD", hud_hidden ? "ON" : "OFF", size, true, hud_hidden, "Hide the game's interface. The menu stays."))
+    if (home_tile("##hide-hud", "HIDE HUD", hud_hidden ? "ON" : "OFF", small, true, hud_hidden, "Hide the game's interface. The menu stays."))
         rs_skater_set_hud_hidden(hud_hidden ? 0 : 1);
-    place(4);
+    quick(4);
     RsFirstPersonStatus fp = {};
     rs_first_person_fill_status(&fp);
     const bool first_person = rs_first_person() != 0;
-    if (home_tile("##first-person", "FIRST PERSON", first_person ? "ON" : "OFF", size, fp.allowed != 0, first_person,
-                  "See it through your skater's eyes."))
+    const bool fp_waits = first_person && !fp.active; // on foot with "Third person on foot", or another camera has the view
+    if (home_tile("##first-person", "FIRST PERSON", fp_waits ? "WAITING" : first_person ? "ON" : "OFF", small, fp.allowed != 0, first_person,
+                  fp_waits ? "On, but waiting: for the Freecam to end, or for the board when Third person on foot is on."
+                           : "See it through your skater's eyes."))
         rs_first_person_set(first_person ? 0 : 1);
-    ImGui::Dummy(ImVec2(0, gap - ImGui::GetStyle().ItemSpacing.y));
+    quick(5);
     const bool freecam = rs_freecam_requested() != 0;
-    if (home_tile("##freecam", "FREECAM", freecam ? "ON" : "OFF", size, true, freecam, "Leave your skater and fly the camera."))
+    if (home_tile("##freecam", "FREECAM", freecam ? "ON" : "OFF", small, true, freecam, "Leave your skater and fly the camera."))
         rs_freecam_request(freecam ? 0 : 1);
     ImGui::Dummy(ImVec2(0, px(18)));
 
     // ---- the rest of the menu
     heading("GO TO");
     const int state = online_state();
-    // Kept enabled while offline (ReSkate greys it): the Online switch that brings it back is on that page.
-    const char *session = !cfg_enabled("online")        ? "Offline: no multiplayer"
+    const char *session = !cfg_enabled("online")        ? "Not available yet on PS5"
                           : state == ONLINE_IN_SESSION ? "In a session"
-                                                       : "Sessions on OrbiSkateBackend";
+                                                       : "Skate with others";
     if (home_tile("##go-online", "ONLINE", session, ImVec2(width * 2 + gap, size.y), true, state == ONLINE_IN_SESSION,
-                  "Go online or offline, create or leave a session.", false))
+                  cfg_enabled("online") ? "Create or leave a session." : "Not available yet on PS5.", false))
         open_page(PAGE_ONLINE);
     place(2);
-    if (home_tile("##go-map", "MAP", "Travel, parks, time and weather", size, true, false, "Pick a map and load it.", false))
+    if (home_tile("##go-map", "MAP", "Travel, time, weather", size, true, false, "Pick a map and load it.", false))
         open_page(PAGE_MAP);
     place(3);
-    if (home_tile("##go-addons", "ADDONS", "Music", size, true, false, "What OrbiSkate adds to skate.", false))
+    if (home_tile("##go-addons", "ADDONS", "Music", size, true, false, "What ProsperoSkate adds to skate.", false))
         open_page(PAGE_ADDONS), s_tabs[PAGE_ADDONS] = 0;
     place(4);
-    if (home_tile("##go-music", "MUSIC", "Now playing, queue, sources", size, true, false, "Your music in the game's player.", false))
+    if (home_tile("##go-music", "MUSIC", "Songs and radio", size, true, false, "Your music in the game's player.", false))
         open_page(PAGE_ADDONS), s_tabs[PAGE_ADDONS] = 1;
     ImGui::Dummy(ImVec2(0, gap - ImGui::GetStyle().ItemSpacing.y));
-    if (home_tile("##go-skater", "SKATER", "Freecam, first person, cheats", size, true, false,
+    if (home_tile("##go-skater", "SKATER", "Cameras and cheats", size, true, false,
                   "The free camera, first person, noclip and the boosts.", false))
         open_page(PAGE_SKATER);
     place(1);
     if (home_tile("##go-sandbox", "SANDBOX", "Tuning, practice, HUD", size, true, false, "Tune the game's feel and drill your lines.", false))
         open_page(PAGE_SANDBOX);
     place(2);
-    if (home_tile("##go-build", "BUILD", "Park editor, park mods", size, true, false, "Make the park yours.", false))
+    if (home_tile("##go-build", "BUILD", "Park editor", size, true, false, "Make the park yours.", false))
         open_page(PAGE_BUILD);
     place(3);
-    if (home_tile("##go-mods", "MODS", "Yours and the official ones", size, true, false, "The mods the game has loaded.", false))
+    if (home_tile("##go-mods", "MODS", "Install and manage", size, true, false, "The mods the game has loaded.", false))
         open_page(PAGE_MODS);
     place(4);
-    if (home_tile("##go-settings", "SETTINGS", "Controls, screen, performance", size, true, false,
+    if (home_tile("##go-settings", "SETTINGS", "Controls and screen", size, true, false,
                   "How the menu looks, the frame rate, the game's switches.", false))
         open_page(PAGE_SETTINGS);
     ImGui::Dummy(ImVec2(0, px(18)));
 
-    // The build and its update state: the plugin checks dist/updates.txt of the main repository at start and downloads a
-    // newer .prx in the background (features/update/), which the next start of the game runs.
+    // The version, and whether a newer one is on GitHub (features/update/release_check.c). Nothing is downloaded from here.
     heading("VERSION");
-    const int update_st = update_state();
-    char version[96];
-    // A newer build has a number worth reading: "v0.1.0 - v0.2.0 available" tells more than "update available".
-    if ((update_st == UPDATE_AVAILABLE || update_st == UPDATE_STAGED) && update_latest()[0])
-        snprintf(version, sizeof(version), "v%s - v%s %s", update_version(), update_latest(),
-                 update_st == UPDATE_STAGED ? "downloaded" : "available");
+    const char *newer = release_check_newer();
+    char release[64];
+    if (newer[0])
+        snprintf(release, sizeof(release), "Version %s is on GitHub", newer);
     else
-        snprintf(version, sizeof(version), "v%s - %s", update_version(), update_state_text());
-    if (home_tile("##update", "ORBISKATE", version, ImVec2(width * 2 + gap, size.y), true,
-                  update_st == UPDATE_AVAILABLE || update_st == UPDATE_STAGED,
-                  "Cross checks for a new build now. One that is downloaded is in place for the next start of the game; the "
-                  "previous build is kept as orbiskate.prx.bak.",
-                  false))
-        update_request_check();
+        snprintf(release, sizeof(release), "%s", release_check_text());
+    if (home_tile("##update", "PROSPEROSKATE " RS_PS5_VERSION, release, ImVec2(width * 2 + gap, size.y), true, newer[0] != 0,
+                  newer[0] ? "Download it on your computer: github.com/" RS_PS5_REPOSITORY : "Cross asks GitHub for a newer version.", false))
+        release_check_again();
     // Quitting from here clears the Discord status first (features/discord/); the PS button's Close leaves it up 20 min.
     // Two presses: the first one only arms it, for 3 s.
     place(2);
     static double s_quit_armed = -10;
     const bool armed = ImGui::GetTime() - s_quit_armed < 3;
-    if (home_tile("##quit", "QUIT GAME", armed ? "Press Cross again to quit" : "Clears the Discord status, then closes skate.",
+    if (home_tile("##quit", "QUIT GAME", armed ? "Press Cross again to quit" : "Closes skate.",
                   ImVec2(width * 3 + gap * 2, size.y), true, armed, "Closes the game. Unsaved progress is lost.", false)) {
         if (armed)
             discord_quit();
@@ -824,7 +882,7 @@ static int s_rip_edit[3], s_rip_loaded; // RIP score card: score, cap, level; se
 static bool s_console_busy;              // the last typed command was refused: one is still waiting for the game thread
 static char s_item_search[65];           // SKATER > OUTFIT > ITEM BROWSER
 static int s_ime_for;
-static char s_host_name[49] = "OrbiSkate", s_host_pass[65];
+static char s_host_name[49] = "ProsperoSkate", s_host_pass[65];
 static int s_host_capacity = 8;
 static bool s_host_locked;
 static bool s_host_name_typed; // the player typed a name: the account's default stops following
@@ -1015,7 +1073,7 @@ static void draw_session_card(int state) {
     for (int i = 0; i < count; i++)
         if (members[i].slot == me && members[i].host)
             hosting = true;
-    begin_card("SESSION", in && cur.name[0] ? cur.name : "OrbiSkateBackend");
+    begin_card("SESSION", in && cur.name[0] ? cur.name : nullptr);
     if (state == ONLINE_JOINING) {
         note("Joining...");
         end_card();
@@ -1149,7 +1207,7 @@ static void draw_host_card(int state) {
     end_card();
     const bool custom = here >= travel_custom_first(); // not playable online yet (session_map_allows_travel)
     const bool ready = editable && !custom && s_host_name[0] && (!s_host_locked || s_host_pass[0]);
-    if (primary_button("CREATE SESSION", ready, "Host this session on OrbiSkateBackend.")) {
+    if (primary_button("CREATE SESSION", ready, "Host this session.")) {
         online_request_create(s_host_name, s_host_capacity, map, s_host_locked ? s_host_pass : "");
         s_kick_armed = s_ban_armed = -1;
     }
@@ -1222,7 +1280,7 @@ static void draw_browser_card(int state) {
     toggle_row("Hide locked", "Leave out the sessions that need a password.", s_hide_locked);
     toggle_row("Favorites only", "Only the sessions of the hosts you starred (Square on a session).", s_fav_only);
     toggle_row("My map only", "Only the sessions on the map you are on now.", s_my_map_only, here >= 0, "Not on a travel map.");
-    if (primary_button("REFRESH##sessions", !refreshing, "Ask OrbiSkateBackend for the open sessions again.")) {
+    if (primary_button("REFRESH##sessions", !refreshing, "Look for open sessions again.")) {
         online_request_list();
         s_listed_at = ImGui::GetTime();
     }
@@ -1331,9 +1389,10 @@ static void draw_online_page(void) {
     const int tab = category_tabs(k_tabs, linked || s_forced_tab >= 0 ? 3 : 1);
     const char *code = on ? online_pairing_code() : nullptr;
     if (tab == 0) {
-        begin_card("CONNECTION", "OrbiSkateBackend");
+        begin_card("CONNECTION", "The OrbiSkate server");
+        warn("Multiplayer is off for now: it has not been tested on PS5.");
         // The net thread does the disconnect / reconnect; online_start() only starts it (no socket on the game thread).
-        if (cfg_toggle("Online", "Off: no connection to OrbiSkateBackend, no sessions, the game plays offline.", "online") &&
+        if (cfg_toggle("Online", "Off: no connection, no sessions, the game plays offline.", "online") && // greyed while cfg_locked
             cfg_enabled("online"))
             online_start();
         static const char *const k_states[] = {"Not connected", "Linked", "Joining a session", "In a session", "Pairing", "Connecting"};
@@ -1347,10 +1406,11 @@ static void draw_online_page(void) {
                 note("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
             }
         } else
-            note("The game keeps playing offline. Turn Online on to create or join a session.");
+            note("The game plays offline.");
         end_card();
         // Not tied to Online: the status goes to Discord, not to OrbiSkateBackend.
         begin_card("DISCORD", "Your status on your Discord profile");
+        warn("Discord is off for now: it has not been tested on PS5.");
         cfg_toggle("Discord status", "Shows the map and your session on your Discord profile, like ReSkate. Needs internet.", "discord");
         info_row("Status", discord_status_text());
         if (const char *discord_code = discord_link_code()) {
@@ -1388,7 +1448,7 @@ static void draw_online_page(void) {
         // ReSkate's VOICE SETTINGS, minus the lobby switch. Untested on console.
         begin_card("VOICE SETTINGS", "Untested on console");
         if (!on) {
-            note("Turn Online on (STATUS) to use voice chat.");
+            note("Multiplayer is not available yet on PS5.");
         } else {
             bool voice = voice_enabled() != 0;
             if (toggle_row("Voice chat", "Talk to the players near you through the headset microphone (this boot). Untested on console.", voice))
@@ -1455,13 +1515,13 @@ static void draw_online_page(void) {
         }
     } else {
         if (!on) {
-            note("Turn Online on (STATUS) to create or join a session.");
+            note("Multiplayer is not available yet on PS5.");
         } else if (typing) {
             note("Type on the system keyboard, then confirm.");
         } else if (code) {
             note("Link this console first: the code is on STATUS.");
         } else if (!linked) {
-            note("Connecting to OrbiSkateBackend: see STATUS.");
+            note("Connecting: see STATUS.");
         } else {
             if (s_ime_for < 0)
                 warn("The system keyboard did not open (see the log).");
@@ -1516,17 +1576,33 @@ static void draw_players_card(void) {
     end_card();
 }
 
+// A destination's picture: a custom map's mod icon (as in GET MODS), or the game's own picture that game_textures.c wrote (wide:
+// true). "" without one.
+static bool map_picture(int destination, char *path, size_t size) {
+    static const char *const k_game[] = {"location_isleofgrom", "location_bam", "location_stadium", "extra_sdm_int_002", "location_mpr"};
+    const char *mod = travel_destination_mod(destination), *id = travel_destination_id(destination);
+    path[0] = 0;
+    if (mod[0]) {
+        snprintf(path, size, "/data/ProsperoSkateMods/%s/icon.png", mod);
+        return false;
+    }
+    for (int i = 0; i < 5; i++)
+        if (!strcmp(id, k_game[i]))
+            snprintf(path, size, "/data/ProsperoSkate/maps/game_%d.png", i);
+    return true;
+}
+
 static void draw_map_page(void) {
     static const char *const k_tabs[] = {"TRAVEL", "PARKS", "TIME AND WEATHER", "LAYERS AND CROWDS"};
     const int tab = category_tabs(k_tabs, 4);
     if (tab == 0) {
-        begin_card("TRAVEL", "Ferry maps and the dump's extras");
+        begin_card("TRAVEL", "Pick a map to skate");
         if (!cfg_enabled("local_travel")) {
             warn("local_travel is off.");
         } else if (travel_destination_count() <= 0) {
             note("No destinations for this game version.");
         } else {
-            note("Use it in the world, after the splash screen. Maps past San Van Open are experimental.");
+            note("Works once you are in the world.");
             if (session_map_guest())
                 warn("In a session, only the host changes maps: you follow the host.");
             static int s_failed = -1;
@@ -1534,7 +1610,10 @@ static void draw_map_page(void) {
                 char id[16];
                 snprintf(id, sizeof(id), "dest%d", i);
                 const bool here = i == session_map_here(); // the map we are on: grey, loading it again is not offered
-                if (list_row(id, travel_destination_name(i), here ? "you are here" : s_failed == i ? (session_map_guest() ? "host only" : "not queued (hook off)") : travel_destination_id(i), false, !here))
+                char picture[128];
+                const bool wide = map_picture(i, picture, sizeof(picture));
+                if (list_row(id, travel_destination_name(i), here ? "YOU ARE HERE" : s_failed == i ? (session_map_guest() ? "Host only" : "Not available now") : "", false, !here, picture, wide,
+                             here ? MARK_HERE : MARK_NONE))
                     s_failed = travel_queue_destination(i) ? -1 : i;
             }
         }
@@ -1598,7 +1677,7 @@ static void draw_map_page(void) {
         end_card();
         // The fog part of ReSkate's atmosphere menu: its fog and fog_distance controls, and the fog colour.
         begin_card("FOG", "Changes apply at once");
-        cfg_toggle("Fog controls", "Track the level's fog components (fog=1). Load a map after turning it on. Untested on console.", "fog");
+        cfg_toggle("Fog controls", "Track the level's fog components. Load a map after turning it on. Untested on console.", "fog");
         RsFogSettings *fog = rs_fog_settings();
         RsFogStatus fog_status = {};
         rs_fog_fill_status(RS_ENV_FOG, &fog_status);
@@ -1633,7 +1712,7 @@ static void draw_map_page(void) {
         // A few of the Sky and Wind rows of ReSkate's atmosphere menu, as multipliers of the level's values.
         begin_card("SKY AND WIND", "Changes apply at once");
         cfg_toggle("Sky and wind controls",
-                   "Track the level's sky and wind components (atmosphere=1). Load a map after turning it on. Untested on console.",
+                   "Track the level's sky and wind components. Load a map after turning it on. Untested on console.",
                    "atmosphere");
         RsAtmosphereSettings *atm = rs_atmosphere_settings();
         static const struct {
@@ -1709,7 +1788,7 @@ static void draw_map_page(void) {
         }
         end_card();
         begin_card("POPULATION", nullptr);
-        not_yet("Crowds", "EA turned moving cars and pedestrians off on PS4: they cannot be shown (notes/re/world_population.md).");
+        not_yet("Crowds", "EA turned moving cars and pedestrians off on PS4: they cannot be shown.");
         end_card();
     }
     end_tabs();
@@ -1806,7 +1885,7 @@ static void draw_park_editor(void) {
     {
         char label[48];
         snprintf(label, sizeof(label), "PLACE SET (%d)", view.set_count);
-        const RowButton b[3] = {{"SAVE SET", on, false, "Save the selected object and the ones within four steps as a named set (a file in /data/OrbiSkate/object_sets)."},
+        const RowButton b[3] = {{"SAVE SET", on, false, "Save the selected object and the ones within four steps as a named set (a file in /data/ProsperoSkate/object_sets)."},
                                 {"KEEP IN MEMORY", on, false, "The same, without a name or a file: lost at restart."},
                                 {label, view.set_count > 0 && !view.busy, false, "Place the set in memory where your skater stands."}};
         const int hit = button_row("pe-set", b, 3);
@@ -1821,7 +1900,7 @@ static void draw_park_editor(void) {
     }
     note("Each edit removes the object and places it again: it can take a moment to show.");
     end_card();
-    begin_card("SAVED SETS", "/data/OrbiSkate/object_sets");
+    begin_card("SAVED SETS", "/data/ProsperoSkate/object_sets");
     if (!view.set_names)
         note("No saved set yet: select an object and press SAVE SET.");
     for (int i = 0; i < view.set_names; i++) {
@@ -1860,20 +1939,15 @@ static void draw_park_editor(void) {
 }
 
 static void draw_build_page(void) {
-    static const char *const k_tabs[] = {"PARK EDITOR", "PARK MODS", "SAVED OBJECTS"};
-    const int tab = category_tabs(k_tabs, 3);
+    static const char *const k_tabs[] = {"PARK EDITOR", "SAVED OBJECTS"};
+    const int tab = category_tabs(k_tabs, 2);
     if (tab == 0) {
         draw_park_editor();
     }
     if (tab == 1) {
-        begin_card("PARK MODS", nullptr);
-        not_yet("Park mods", "Parks made by others.");
-        end_card();
-    }
-    if (tab == 2) {
-        begin_card("OBJECT PERSISTENCE", "objects.sqlite3");
-        cfg_toggle("Save and restore placed objects", "Placed objects come back after a map load (local_placements).", "local_placements");
-        cfg_toggle("Log placement events", "Verbose placement hooks in the log (log_placements).", "log_placements");
+        begin_card("PLACED OBJECTS", nullptr);
+        cfg_toggle("Save and restore placed objects", "Placed objects come back after a map load.", "local_placements");
+        cfg_toggle("Log placed objects", "For a bug report: writes each placed object to the log.", "log_placements");
         end_card();
         // ReSkate skate_menu_world.cpp saved_objects: the current level's saved objects, each placed again or deleted.
         begin_card("SAVED OBJECTS", "Untested on console");
@@ -1967,14 +2041,14 @@ static void draw_missions_card(void) {
             continue;
         shown++;
         const int saved = usable ? save_db_quest(ids[i]) : -1; // -1: nothing saved, the game's own progress
-        if (list_row(ids[i], name, saved < 0 ? "Game progress" : saved == 5 ? "Done" : "Not done", saved == 5, usable))
+        if (list_row(ids[i], name, saved < 0 ? "Game progress" : saved == 5 ? "DONE" : "Not done", false, usable, nullptr, false,
+                     saved == 5 ? MARK_ON : MARK_NONE))
             quest_set_saved(ids[i], saved == 5 ? 0 : 5);
         if (item_focused())
             s_hint = "Not done resets the mission once, to play it again. Untested on console.";
     }
     if (!shown)
         note("No matching missions.");
-    not_yet("Start a mission", "Starting goes through the server's activateQuests (notes/re/progression_mission_start.md).");
     end_card();
 }
 
@@ -2036,7 +2110,7 @@ static void draw_challenges_card(void) {
         const char *name = challenge_text(i, 0);
         char side[48];
         snprintf(side, sizeof(side), "%s  %d / %d", c.type ? c.type : "", done, c.goal_count);
-        list_row(c.id, name ? name : c.id, side, complete, true);
+        list_row(c.id, name ? name : c.id, side, false, true, nullptr, false, complete ? MARK_ON : MARK_NONE);
         if (item_focused()) {
             const char *description = challenge_text(i, 1);
             s_hint = description ? description : c.id;
@@ -2044,7 +2118,6 @@ static void draw_challenges_card(void) {
     }
     if (!shown)
         note("No matching challenges.");
-    not_yet("Rewards", "The challenge catalog (challenges.json) carries no reward.");
     end_card();
 }
 
@@ -2351,22 +2424,17 @@ static void draw_skater_page(void) {
                        fly, rs_skater_noclip_ready() != 0, "NO HOOK"))
             rs_skater_set_noclip(fly ? 1 : 0);
         bool nobail = rs_skater_no_bail() != 0;
-        if (toggle_row("No Bail", "Prevent new wipeouts: the physics state selector never picks wipeout. Recover from a bail first.", nobail,
-                       rs_skater_no_bail_ready() != 0, "WAITING"))
+        if (toggle_row("No Bail", "Fewer wipeouts. Work in progress: after some hits you still fall or look odd. Triangle steps off the board.", nobail,
+                       rs_skater_no_bail_ready() != 0, "WAITING", true))
             rs_skater_set_no_bail(nobail ? 1 : 0);
         float speed = rs_skater_fly_speed();
         field("Flight speed", "Noclip's speed in m/s.");
         if (slider_float("##noclip-speed", &speed, 0.6f, 150.0f, "%.0f m/s"))
             rs_skater_set_fly_speed(speed);
-        info_row("Noclip hook", nc.hooked && nc.layout_ok ? "ready" : "missing");
-        snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)nc.physics_calls, (unsigned long long)nc.flight_steps);
-        info_row("Physics ticks / flight steps", buf);
-        static const char *const k_substates[] = {"-", "ground", "slide", "falling", "other"};
-        info_row("Off-board state", k_substates[nc.substate < 5 ? nc.substate : 0]);
-        info_row("Noclip status", nc.status[0] ? nc.status : "-");
-        snprintf(buf, sizeof(buf), "%llu", rs_no_bail_filtered());
-        info_row("Wipeouts refused", buf);
-        info_row("No Bail hook", rs_no_bail_hooked() ? "ready" : "missing");
+        if (!nc.hooked || !nc.layout_ok)
+            warn("Noclip is not available on this game version.");
+        if (!rs_no_bail_hooked())
+            warn("No Bail is not available on this game version.");
         end_card();
     }
     if (tab == 2) {
@@ -2403,7 +2471,24 @@ static void draw_skater_page(void) {
         else if (!n)
             note("The selected preset has no item.");
         for (int i = 0; i < n; i++)
-            info_row(worn[i].slot, worn[i].name);
+        {
+            // The game's own ids made readable: "cust_eyes" "CustEye Hooded 00004" as "Eyes" "Eye Hooded 4".
+            const bool known = !strncmp(worn[i].slot, "cust_", 5);
+            char slot[40], name[88];
+            snprintf(slot, sizeof(slot), "%s", known ? worn[i].slot + 5 : "Other");
+            if (slot[0] >= 'a' && slot[0] <= 'z')
+                slot[0] = (char)(slot[0] - 32);
+            const char *from = strncmp(worn[i].name, "Cust", 4) ? worn[i].name : worn[i].name + 4;
+            size_t n2 = 0;
+            for (bool start = true; *from && n2 + 1 < sizeof(name); from++) {
+                if (start && *from == '0' && from[1] >= '0' && from[1] <= '9')
+                    continue; // leading zeros
+                start = *from == ' ';
+                name[n2++] = *from;
+            }
+            name[n2] = 0;
+            info_row(slot, name);
+        }
         end_card();
         draw_item_browser_card();
     }
@@ -2416,7 +2501,16 @@ static void draw_sandbox_page(void) {
     char buf[96];
     if (tab == 0) {
         begin_card("PHYSICS TUNING", nullptr);
-        not_yet("Presets and dials", "Tune the game's feel: presets, dials and switches.");
+        char tuned[256];
+        rs_tuning_status(tuned, sizeof(tuned));
+        info_row("Now", tuned);
+        note("Presets stack. An enabled mod's trainer.json is set first; its frozen values stay.");
+        for (int i = 0; i < rs_tuning_presets(); i++) {
+            const char *what = nullptr, *name = rs_tuning_preset(i, &what);
+            bool on = rs_tuning_preset_on(i) != 0;
+            if (toggle_row(name, what, on))
+                rs_tuning_preset_set(i, on);
+        }
         end_card();
         begin_card("TRICKLINING EXTRAS", "What Skate 3's tricklining had");
         cfg_toggle("Dark Pop",
@@ -2425,7 +2519,8 @@ static void draw_sandbox_page(void) {
                    "dark_pop");
         RsDarkPopStatus dp = {};
         rs_dark_pop_status(&dp);
-        info_row("Hook", rs_no_bail_hooked() ? "ready" : "missing");
+        if (!rs_no_bail_hooked())
+            warn("Not available on this game version.");
         if (dp.board_ok)
             snprintf(buf, sizeof(buf), "%.2f", (double)dp.board_up);
         else
@@ -2446,16 +2541,8 @@ static void draw_sandbox_page(void) {
             rs_skater_set_game_speed(1.0f);
         RsSimTime sim = {};
         rs_skater_sim_time(&sim);
-        if (sim.ready) {
-            snprintf(buf, sizeof(buf), "%.3f", (double)sim.time_scale);
-            info_row("TimeScale", buf);
-            snprintf(buf, sizeof(buf), "%u / s", sim.sim_rate);
-            info_row("Sim rate", buf);
-            snprintf(buf, sizeof(buf), "%.0f", (double)sim.max_sim_fps);
-            info_row("Max sim fps", buf);
-        } else {
-            info_row("Settings", "not found yet");
-        }
+        if (!sim.ready)
+            note("Not ready yet: load a map.");
         end_card();
         begin_card("MARKERS", "Five spots per map, kept between sessions");
         cfg_toggle("Return after a bail", "1.5 s after a wipeout, back to the selected marker. Does nothing while that slot is empty. Untested on console.",
@@ -2463,7 +2550,8 @@ static void draw_sandbox_page(void) {
         {
             // ReSkate trainer markers (trainer.cpp marker save / go / clear / slot), per map. The waypoint of the pause map is not located.
             const char *map = rs_skater_map();
-            info_row("Map", *map ? map : "no level");
+            if (!*map)
+                note("Load a map to save a marker.");
             int slot = rs_skater_marker_slot() + 1;
             field("Slot", "The marker the buttons and the return after a bail use.");
             if (stepper("##marker-slot", &slot, 1, RS_MARKER_SLOTS, "%d", 1.0))
@@ -2493,7 +2581,7 @@ static void draw_sandbox_page(void) {
         end_card();
     }
     if (tab == 2) {
-        begin_card("HUD AND LAST JUMP", "Measured from the skater's position each tick. Untested on console.");
+        begin_card("HUD AND LAST JUMP", "Measured while you skate");
         cfg_toggle("Speed and air HUD", "Speed, and the last jump's air time and height, in the top-left corner while you skate (menu closed).",
                    "speed_hud");
         cfg_toggle("Imperial units", "Speed in mph and height in feet instead of km/h and metres.", "speed_hud_imperial");
@@ -2539,7 +2627,8 @@ static void draw_sandbox_page(void) {
         end_card();
         begin_card("TRICK FEED", "The score HUD's trick list");
         cfg_toggle("Trick feed", "Reads each trick the game writes to its trick list (newest first). Untested on console.", "trick_feed");
-        info_row("Hook", rs_trick_feed_hooked() ? "ready" : "missing");
+        if (!rs_trick_feed_hooked())
+            warn("Not available on this game version.");
         RsTrickNote notes[8];
         int note_count = rs_trick_feed(notes, 8);
         for (int i = 0; i < note_count; i++) {
@@ -2565,7 +2654,7 @@ static void draw_addons_page(void) {
     if (tab == 1) {
         begin_card("NOW PLAYING", "Untested on console");
         bool on = music_enabled() != 0;
-        if (toggle_row("Music player", "Plays your .ogg and .wav files from /data/OrbiSkate/music/ (16-bit WAV). Untested on console.", on))
+        if (toggle_row("Music player", "Plays your .ogg and .wav files from /data/ProsperoSkate/music/ (16-bit WAV). Untested on console.", on))
             music_set_enabled(on);
         if (on) {
             const int count = music_track_count(), current = music_current();
@@ -2597,7 +2686,7 @@ static void draw_addons_page(void) {
         }
         end_card();
         if (on) {
-            begin_card("QUEUE", "/data/OrbiSkate/music/, in name order");
+            begin_card("QUEUE", "/data/ProsperoSkate/music/, in name order");
             const int count = music_track_count(), current = music_current();
             for (int i = 0; i < count; i++) {
                 char id[16];
@@ -2606,7 +2695,7 @@ static void draw_addons_page(void) {
                     music_play(i);
             }
             if (!count)
-                note("No .ogg or .wav file in /data/OrbiSkate/music/ (copy them by FTP).");
+                note("No .ogg or .wav file in /data/ProsperoSkate/music/ (copy them by FTP).");
             if (primary_button("RESCAN FOLDER", true, "Read the folder again (stops the music)."))
                 music_rescan();
             end_card();
@@ -2615,7 +2704,7 @@ static void draw_addons_page(void) {
     end_tabs();
 }
 
-// The launcher's mod manager in game (features/mods/live.h): the mods in /data/OrbiSkateMods/ in mods.json's order, the
+// The launcher's mod manager in game (features/mods/live.h): the mods in /data/ProsperoSkateMods/ in mods.json's order, the
 // catalog it installs from, and the live merge. Disk and network run on the mods' own threads; the page keeps copies.
 // A plugin's page (reskate.menu.page): its widgets as its function last made them, the ones before its first card in a
 // card of the page's title. A toggle switched or a button pressed goes back to the plugin's next run.
@@ -2822,16 +2911,20 @@ static void draw_mods_page(void) {
     if (tab == 0) {
         begin_card("INSTALLED MODS", "Top of the list wins when two mods change the same file");
         if (row_count <= 0)
-            note(row_count < 0 ? "Reading /data/OrbiSkateMods/..." : "No mod in /data/OrbiSkateMods/: get one in GET MODS.");
+            note(row_count < 0 ? "Reading /data/ProsperoSkateMods/..." : "No mod in /data/ProsperoSkateMods/: get one in GET MODS.");
         for (int i = 0; i < row_count; i++) {
             char id[16];
             snprintf(id, sizeof(id), "##mod-%d", i);
             char update[32];
             if (mods_update_version(rows[i].name, rows[i].version, update, sizeof(update)))
-                snprintf(buf, sizeof(buf), "%s   v%s, %s available", rows[i].enabled ? "on" : "off", rows[i].version, update);
+                snprintf(buf, sizeof(buf), "v%s, %s available     %s", rows[i].version, update, rows[i].enabled ? "ON" : "OFF");
             else
-                snprintf(buf, sizeof(buf), "%s%s%s", rows[i].enabled ? "on" : "off", rows[i].version[0] ? "   v" : "", rows[i].version);
-            if (list_row(id, rows[i].name, buf, i == row_sel, true))
+                snprintf(buf, sizeof(buf), "%s%s     %s", rows[i].version[0] ? "v" : "", rows[i].version, rows[i].enabled ? "ON" : "OFF");
+            char title[96];
+            mod_title(rows[i].name, title, sizeof(title));
+            char icon[128];
+            snprintf(icon, sizeof(icon), "/data/ProsperoSkateMods/%s/icon.png", rows[i].name);
+            if (list_row(id, title, buf, i == row_sel, true, icon, false, rows[i].enabled ? MARK_ON : MARK_NONE))
                 row_sel = i;
         }
         if (row_count > 0) {
@@ -2948,8 +3041,11 @@ static void draw_mods_page(void) {
             if (primary_button(label, true, "The mods waiting to download."))
                 open = !open;
             for (int q = 0; open && mods_queue_get(q, name, sizeof(name)); q++) {
-                snprintf(buf, sizeof(buf), "REMOVE %s###queue-%d", name, q);
-                if (primary_button(buf, true, "Takes it out of the queue."))
+                char icon[192];
+                if (!mods_icon_path(name, icon, sizeof(icon)))
+                    icon[0] = 0;
+                snprintf(buf, sizeof(buf), "##queue-%d", q);
+                if (list_row(buf, name, "Cross: remove", false, true, icon))
                     mods_queue_remove(name);
             }
         }
@@ -3033,13 +3129,25 @@ static void draw_mods_page(void) {
         int plugin[16], at = -1;
         char titles[16][32];
         const int pages = plugins_pages(plugin, titles, 16);
-        begin_card("PLUGIN PAGES", "Settings of the running Luau plugins");
+        begin_card("PLUGINS", "Mods that run a script (Luau)");
+        cfg_toggle("Plugins", "Runs the plugins of the enabled mods. Off and on again takes a restart of the game.", "plugins");
+        note("Not every plugin is supported on PS5. A plugin may not work, or only in part.");
+        const int state = plugins_state();
+        if (state == 3)
+            warn("Turned off: the last start of the game did not finish with the plugins on.");
+        else if (state == 2)
+            note("Stopped until the next start of the game.");
+        end_card();
+        begin_card("PLUGIN PAGES", "Settings of the running plugins");
         if (!pages)
-            note("No running plugin has a page.");
+            note(cfg_enabled("plugins") ? "No running plugin has a page." : "The plugins are off.");
         for (int i = 0; i < pages; i++) {
             char id[16];
             snprintf(id, sizeof(id), "##page-%d", i);
-            if (list_row(id, titles[i], "", plugin[i] == shown, true))
+            char mod[72], icon[128] = "";
+            if (plugins_page_mod(plugin[i], mod, sizeof(mod)))
+                snprintf(icon, sizeof(icon), "/data/ProsperoSkateMods/%s/icon.png", mod);
+            if (list_row(id, titles[i], "", plugin[i] == shown, true, icon))
                 shown = plugin[i];
             if (plugin[i] == shown)
                 at = i;
@@ -3056,7 +3164,7 @@ static void draw_mods_page(void) {
 // ReSkate's developer console (Extension/Console/commands.cpp, overlay_console.cpp): the command line comes from the system
 // keyboard, runs on the next client tick (features/console), and its output stays here. Untested on console.
 static void draw_console_card(void) {
-    begin_card("CONSOLE", "Commands run on the game thread");
+    begin_card("CONSOLE", "For advanced users");
     keyboard_running(); // a typed line goes to console_submit
     if (primary_button("TYPE A COMMAND", s_ime_for <= IME_FOR_NONE, "Opens the keyboard. Try: commands, help tp, noclip 1."))
         open_keyboard(IME_FOR_CONSOLE, "Console command", "", 64);
@@ -3139,7 +3247,7 @@ static void draw_settings_page(void) {
                        {OVERLAY_BIND_CHALLENGES, "Show / hide challenges", "Challenges on or off in the world (PROGRESS > CHALLENGES). Saved progress is kept. Untested."},
                        {OVERLAY_BIND_TIME_OF_DAY, "Next time of day", "Next of the eight times of day (needs a level)."},
                        {OVERLAY_BIND_FIRST_PERSON, "First person", "See through your skater's eyes, or give the camera back."},
-                       {OVERLAY_BIND_NO_BAIL, "No Bail", "Never wipe out, on or off."},
+                       {OVERLAY_BIND_NO_BAIL, "No Bail", "Fewer wipeouts, on or off. Work in progress."},
                        {OVERLAY_BIND_BOOST_FORWARD, "Forward Boost", "SKATER > CHEATS > BOOSTS forward amount, once. Off the board only. Untested."},
                        {OVERLAY_BIND_BOOST_UP, "Up Boost", "SKATER > CHEATS > BOOSTS up amount, once. Off the board only. Untested."}};
         static const char *const k_clash[] = {"", "That is the menu combo.", "That is the chat scroll (L1 + R1).", "Another bind uses it."};
@@ -3196,7 +3304,7 @@ static void draw_settings_page(void) {
         field("Menu size");
         slider_float("##menu-scale", &s_menu_scale, 0.75f, 1.35f, "x%.2f", 0.05);
         end_card();
-        begin_card("REPLAY VIDEO", "Records the screen to /data/OrbiSkate/replays as a Motion JPEG AVI (960x540, no audio).");
+        begin_card("REPLAY VIDEO", "Records the screen to /data/ProsperoSkate/replays as a Motion JPEG AVI (960x540, no audio).");
         bool recording = video_export_active();
         if (toggle_row("Record the screen", "Start or stop a capture. Frames the encoder cannot keep up with are dropped.", recording))
             video_export_toggle();
@@ -3231,6 +3339,7 @@ static void draw_settings_page(void) {
         bool s_60 = fps60_enabled() != 0;
         if (toggle_row("60 fps", "Saved. Where the console cannot hold it, the game runs slower.", s_60))
             fps60_set_enabled(s_60);
+        cfg_toggle("Match the screen's 59.94 Hz", "The game steps exactly once per picture. Without it the motion shakes for half a second every 17 s.", "fps60_step");
         static float s_render_scale = 1.0f;
         static bool s_scale_on;
         if (toggle_row("Lower render scale (session)", "Render below the screen's resolution.", s_scale_on))
@@ -3245,6 +3354,55 @@ static void draw_settings_page(void) {
         snprintf(buf, sizeof(buf), "%.1f", (double)overlay_flip_rate());
         info_row("Frame rate", buf);
         end_card();
+        begin_card("CONSOLE POWER", "PS5 only");
+        bool memory = cfg_enabled("memory_8gb") && !performance_memory_blocked();
+        if (toggle_row("8 GB of memory", "For big maps, instead of 5.25 GB. From the next start of the game.", memory)) {
+            cfg_set("memory_8gb", memory ? 1 : 0);
+            if (memory && performance_memory_blocked())
+                performance_memory_allow();
+        }
+        cfg_toggle("ProsperoSkate icon", "On the console's home screen. Shows after the next restart of the PS5; off brings the game's own back.", "home_icon");
+        const bool boost_blocked = performance_boost_blocked() != 0;
+        bool cpu_boost = cfg_enabled("cpu_boost") && !boost_blocked;
+        if (toggle_row("CPU boost", "The processor's fastest speed. More heat and fan noise; off by itself when too warm.", cpu_boost)) {
+            if (cpu_boost && boost_blocked) { // only what was just turned on comes back
+                cfg_set("gpu_boost", 0);
+                performance_boost_allow();
+            }
+            cfg_set("cpu_boost", cpu_boost ? 1 : 0);
+        }
+        static const char *const k_gpu[] = {"OFF", "2000 MHz", "2100 MHz", "2200 MHz"};
+        const int gpu_mhz = (int)cfg_value("gpu_boost_mhz", 2200);
+        int gpu_boost = !cfg_enabled("gpu_boost") || boost_blocked ? 0 : gpu_mhz <= 2000 ? 1 : gpu_mhz <= 2100 ? 2 : 3;
+        if (choice_row("GPU boost", "The graphics chip's speed, 1800 MHz without it. More heat and fan noise; off by itself when too warm.",
+                       gpu_boost, k_gpu, 4)) {
+            if (gpu_boost && boost_blocked) {
+                cfg_set("cpu_boost", 0);
+                performance_boost_allow();
+            }
+            if (gpu_boost)
+                cfg_value_set("gpu_boost_mhz", 1900.0f + 100.0f * gpu_boost);
+            cfg_set("gpu_boost", gpu_boost ? 1 : 0);
+        }
+        PerformanceStatus power = {};
+        performance_status(&power);
+        if (!power.known)
+            note("The launcher has not reported yet.");
+        if (power.cpu_mhz || power.gpu_mhz) {
+            snprintf(buf, sizeof(buf), "CPU %d MHz, GPU %d MHz", power.cpu_mhz, power.gpu_mhz);
+            info_row("Speed", buf);
+        }
+        if (power.degrees) {
+            snprintf(buf, sizeof(buf), "%d C", power.degrees);
+            info_row("Temperature", buf);
+        }
+        if (power.note[0])
+            warn(power.note);
+        end_card();
+        begin_card("CUSTOM MAPS", "From the next map load. Untested on console.");
+        cfg_toggle("More memory for map models", "Raises the game's memory for models to fit the map.", "mesh_pool");
+        cfg_toggle("Simpler distant models when needed", "Only while the map's models do not all fit.", "mesh_lod");
+        end_card();
         begin_card("GAMEPLAY", "The game's own switches");
         cfg_toggle("Activities", "The game's dev activity switches: also turns on unfinished prototype challenges.", "gameplay_activities");
         cfg_toggle("Throwdown modes", "S.K.A.T.E., Spot Battle and the host's parameter panel; 1 s join countdown.", "throwdown_modes");
@@ -3256,7 +3414,7 @@ static void draw_settings_page(void) {
         end_card();
         begin_card("PERFORMANCE", nullptr);
         cfg_toggle("Performance HUD",
-                   "Client updates a second and their time (the game's, then OrbiSkate's), and the frame rate, top left with the menu "
+                   "Client updates a second and their time (the game's, then ProsperoSkate's), and the frame rate, top left with the menu "
                    "closed. Untested on console.",
                    "perf_hud");
         RsDebugUiStatus st = {};
@@ -3312,12 +3470,39 @@ static void draw_page_body(void) {
 
 // ---------------------------------------------------------------- the frame around the page (draw_fullscreen)
 
-static void wordmark(ImDrawList *draw, ImVec2 at, float size) {
-    const int start = draw->VtxBuffer.Size;
-    draw->AddText(s_title, size, ImVec2(at.x + px(2), at.y + px(3)), IM_COL32(0, 0, 0, 160), "ORBISKATE");
-    draw->AddText(s_title, size, at, paper, "ORBISKATE");
-    const ImVec2 extent = s_title->CalcTextSizeA(size, FLT_MAX, 0, "ORBISKATE");
-    rotate_since(draw, start, -4.0f, ImVec2(at.x + extent.x * .5f, at.y + extent.y * .5f));
+// The logo at the left of the bar (assets/prosperoskate_menu.a8, ps5/make_pictures.py): white, its opacity a byte a pixel. The
+// renderer takes the nearest pixel, so it is averaged down once to the size it is drawn at. Returns its width.
+__asm__(".section .rodata\n.balign 16\n.global rs_menu_logo\n.hidden rs_menu_logo\nrs_menu_logo:\n.incbin \"assets/prosperoskate_menu.a8\"\n.previous\n");
+extern "C" const unsigned char rs_menu_logo[];
+static float menu_logo(ImDrawList *draw, ImVec2 at, float height) {
+    enum { kW = 414, kH = 180 };
+    static uint32_t pixels[kW * kH];
+    static ImTextureData *tex;
+    int h = (int)(height + .5f);
+    h = h < 8 ? 8 : h > kH ? kH : h;
+    const int w = h * kW / kH;
+    if (!tex || tex->Height != h) {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                // The part of the picture this pixel covers, its edges counted by how much of them is inside.
+                const float x0 = (float)x * kW / w, x1 = (float)(x + 1) * kW / w, y0 = (float)y * kH / h, y1 = (float)(y + 1) * kH / h;
+                float sum = 0, area = 0;
+                for (int v = (int)y0; v < kH && v < y1; v++)
+                    for (int u = (int)x0; u < kW && u < x1; u++) {
+                        const float cover = ((u + 1 < x1 ? u + 1 : x1) - (u > x0 ? u : x0)) * ((v + 1 < y1 ? v + 1 : y1) - (v > y0 ? v : y0));
+                        sum += cover * rs_menu_logo[v * kW + u], area += cover;
+                    }
+                pixels[y * w + x] = IM_COL32(255, 255, 255, (int)(sum / area + .5f));
+            }
+        if (!tex)
+            tex = IM_NEW(ImTextureData)();
+        tex->Format = ImTextureFormat_RGBA32, tex->Width = w, tex->Height = h, tex->BytesPerPixel = 4;
+        tex->Pixels = (unsigned char *)pixels;
+        tex->SetTexID((ImTextureID)(uintptr_t)tex), tex->SetStatus(ImTextureStatus_OK);
+    }
+    at = ImVec2((float)(int)at.x, (float)(int)at.y);
+    draw->AddImage(ImTextureRef((ImTextureID)(uintptr_t)tex), at, ImVec2(at.x + w, at.y + h));
+    return (float)w;
 }
 
 // The brushed title, tilted like the HUB's, with its subtitle beside it.
@@ -3426,7 +3611,7 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
     ImGui::SetNextWindowSize(io.DisplaySize);
     if (just_opened)
         ImGui::SetNextWindowFocus();
-    const bool began = ImGui::Begin("OrbiSkate-PS5###orbiskate-menu", nullptr,
+    const bool began = ImGui::Begin("ProsperoSkate###orbiskate-menu", nullptr,
                                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
     if (began) {
@@ -3441,10 +3626,10 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
         const float bar = px(68), footer = px(56);
         draw->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + bar), IM_COL32(10, 10, 11, 255));
         draw->AddRectFilled(ImVec2(origin.x, origin.y + bar - px(1)), ImVec2(origin.x + size.x, origin.y + bar), tile_grey);
-        wordmark(draw, ImVec2(origin.x + px(26), origin.y + px(16)), px(34));
+        const float logo_width = menu_logo(draw, ImVec2(origin.x + px(24), origin.y + px(11)), px(46));
 
         // The pages across the top, L1 and R1 at their ends; narrowed to fit beside the wordmark.
-        const float wordmark_end = origin.x + px(26) + s_title->CalcTextSizeA(px(34), FLT_MAX, 0, "ORBISKATE").x + px(24);
+        const float wordmark_end = origin.x + px(24) + logo_width + px(20);
         float text_size = px(16), tab_pad = px(16), tabs_width = 0;
         for (int i = 0; i < PAGE_COUNT; i++)
             tabs_width += s_bold->CalcTextSizeA(text_size, FLT_MAX, 0, k_page_names[i]).x + tab_pad * 2 + px(2);

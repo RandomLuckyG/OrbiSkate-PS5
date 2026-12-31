@@ -6,7 +6,7 @@
 // Replay video export: the PS4 has no usable video encoder (libSceVideoRecording / the game's MovieEncoder refuse to
 // produce a file), so the plugin records the screen itself: the overlay's flip thread grabs the just-displayed buffer,
 // an encoder thread turns each frame into a baseline JPEG and appends it to a Motion JPEG AVI under
-// /data/OrbiSkate/replays. No audio, 960x540 (half of the 1080p display), 30 fps nominal; the AVI's rate is patched at
+// /data/ProsperoSkate/replays. No audio, 960x540 (half of the 1080p display), 30 fps nominal; the AVI's rate is patched at
 // stop from the wall time actually measured, so a slow capture still plays at real speed.
 //
 // Start and stop from the debug menu (SETTINGS > SCREEN); frames are dropped, never queued, when the encoder falls

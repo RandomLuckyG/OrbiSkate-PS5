@@ -136,9 +136,11 @@ void chat_input_tick(void) {
         return;
     }
     const int pressed = overlay_pad_chat_press(); // read whatever happens: a press outside a session is not kept for later
-    if (!pressed || !chat_enabled() || overlay_menu_open())
+    // Outside a session the touchpad is the game's: it opens the map there, and a keyboard came up over it (seen on the PS5,
+    // 2026-12-31). The developer console is in SETTINGS > CONSOLE.
+    if (!pressed || !chat_enabled() || overlay_menu_open() || online_state() != ONLINE_IN_SESSION)
         return;
-    if (ime_open(online_state() == ONLINE_IN_SESSION ? "Chat (/ for a console command)" : "Console", "", RS_CHAT_TEXT)) {
+    if (ime_open("Chat (/ for a console command)", "", RS_CHAT_TEXT)) {
         typing = 1;
         overlay_pad_chat_capture(1); // the game keeps an idle pad while typing
     } else if (!warned++) {

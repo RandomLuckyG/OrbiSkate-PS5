@@ -21,7 +21,7 @@
 // (TOC, else the bundle) -> BC blocks -> RGBA, cut to the tile's shape. Own thread: file reads and the game's Oodle on buffers of
 // its own, no game state (notes/re/assets_oodle_decompress.md). The PS4 pixels are in GPU layout: the tiling is found by trying
 // opengnm's thin modes and keeping the one whose picture is smoothest (a wrong layout is noise). The best layout of each picture is
-// also written as /data/OrbiSkate/maps/game_<n>.png, to look at.
+// also written as /data/ProsperoSkate/maps/game_<n>.png, to look at.
 
 #define RS_DATA "/app0/Data/"
 #define RS_CAS_DIR RS_DATA "Gen4b/configurations/layout/initialinstallpackage/"
@@ -561,8 +561,8 @@ static int load_picture(int index) {
     cover_scale(best_rgba, width / 2, height / 2, g_pictures[index]);
     {
         char path[96];
-        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/game_%d.png", index);
-        sceKernelMkdir("/data/OrbiSkate/maps", 0777);
+        snprintf(path, sizeof(path), "/data/ProsperoSkate/maps/game_%d.png", index);
+        sceKernelMkdir("/data/ProsperoSkate/maps", 0777);
         const int wrote = stbi_write_png(path, RS_MAP_PICTURE_W, RS_MAP_PICTURE_H, 4, g_pictures[index], RS_MAP_PICTURE_W * 4); // the small picture: the full-size encode starved the game
         rs_log("OrbiSkate: game textures: [%d] %s %s", index, path, wrote ? "written" : "NOT written");
     }
@@ -574,7 +574,7 @@ out:
 }
 
 // The custom maps' own loading-screen pictures, from their mods' PC files (modmerge_map_picture): linear BC blocks, no tiling to
-// find. Each is written as /data/OrbiSkate/maps/<destination id>.png for the MAPS tab (overlay/ui.cpp blit_custom_map).
+// find. Each is written as /data/ProsperoSkate/maps/<destination id>.png for the MAPS tab (overlay/ui.cpp blit_custom_map).
 static volatile int g_custom_done;
 
 int game_custom_pictures_done(void) { return __atomic_load_n(&g_custom_done, __ATOMIC_ACQUIRE); }
@@ -582,7 +582,7 @@ int game_custom_pictures_done(void) { return __atomic_load_n(&g_custom_done, __A
 static void custom_pictures(void) {
     static uint32_t picture[RS_MAP_PICTURE_W * RS_MAP_PICTURE_H];
     int written = 0;
-    sceKernelMkdir("/data/OrbiSkate/maps", 0777);
+    sceKernelMkdir("/data/ProsperoSkate/maps", 0777);
     for (int i = travel_custom_first(); i < travel_destination_count(); i++) {
         const char *mod = travel_destination_mod(i), *id = travel_destination_id(i);
         unsigned long size = 0;
@@ -597,7 +597,7 @@ static void custom_pictures(void) {
         int block;
         uint8_t *rgba = NULL;
         char path[128];
-        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", id);
+        snprintf(path, sizeof(path), "/data/ProsperoSkate/maps/%s.png", id);
         // Nuke (CS2) and Bo2_Grind ship the engine's magenta/black checkerboard as their picture: 2 distinct BC blocks in all.
         // Such a picture is dropped (and an earlier copy removed) so the tile keeps the mod's icon.png.
         if (format_info(format, &codec, &unit, &block) && block && size >= 3ul * unit) {

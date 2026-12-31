@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods (notes/re/mods_layout_mount.md, notes/re/mods_layer_prefix.md, notes/re/mods_vfs_mounts.md): the game stacks a
 // Patch layer (kind 2, as ReSkate does on PC) over Data when its layout.toc exists. The Patch prefix is moved from the
-// read-only /native_data/Patch/ to /mods/patch/, a VFS mount of /data/OrbiSkateMods made by the plugin. If the mount
-// fails (or there is no /data/OrbiSkateMods/patch/layout.toc), the prefix stays stock and the game runs without mods.
+// read-only /native_data/Patch/ to /mods/patch/, a VFS mount of /data/ProsperoSkateMods made by the plugin. If the mount
+// fails (or there is no /data/ProsperoSkateMods/patch/layout.toc), the prefix stays stock and the game runs without mods.
 // An LCU layer (kind 3, /LCU/layout.toc) is never used: it hides the local skater.
 
 #include "core/common.h"
@@ -20,7 +20,7 @@ static uint64_t vfs_exists_logged(uint64_t vfs, const char *path) {
     int call = g_exists_calls++;
     if (path && g_exists_lines < 400 && (call < 20 || strstr(path, "LCU") || strstr(path, "lcu"))) {
         g_exists_lines++;
-        rs_log("OrbiSkate: mods layer: exists '%.200s' -> %u from 0x%lx", path, (unsigned)(found & 0xff),
+        rs_log("ProsperoSkate: mods layer: exists '%.200s' -> %u from 0x%lx", path, (unsigned)(found & 0xff),
                (unsigned long)((uintptr_t)__builtin_return_address(0) - g_base + 0x400000));
     }
     return found;
@@ -42,7 +42,7 @@ void hook_mods_layer_trace(void) {
 // (sub_7C89550) still gives it kind 2: the second path element is "patch" (case-insensitive). Only replaces the exact
 // stock string; the old heap buffer is leaked (a few bytes, once per set).
 #define PATCH_STOCK "/native_data/Patch/"
-#define MODS_ROOT "/data/OrbiSkateMods"
+#define MODS_ROOT "/data/ProsperoSkateMods"
 #define PATCH_MOUNTED "/mods/patch/" // VFS /mods = MODS_ROOT: classify sees "patch" as the 2nd element, kind 2
 
 // Mounts MODS_ROOT as the VFS root /mods (notes/re/mods_vfs_mounts.md), as rs_vfs_mount_download0_dir does for
@@ -59,12 +59,12 @@ static int mount_mods(void) {
     uint64_t fs = vfs && readable(vfs + 0x10, 8, NULL, NULL) ? *(uint64_t *)(vfs + 0x10) : 0;
     OrbisKernelStat st;
     if (!fs || sceKernelStat(MODS_ROOT "/patch/layout.toc", &st) != 0) {
-        rs_log("OrbiSkate: mods layer: /mods not mounted (functions %d, fs %p, %s/patch/layout.toc %s)",
+        rs_log("ProsperoSkate: mods layer: /mods not mounted (functions %d, fs %p, %s/patch/layout.toc %s)",
                alloc && ctor && mount, (void *)fs, MODS_ROOT, fs ? "missing" : "not checked");
         return 0;
     }
     if (scePthreadMutexTrylock((OrbisPthreadMutex *)fs) != 0) {
-        rs_log("OrbiSkate: mods layer: VFS mutex busy, /mods not mounted");
+        rs_log("ProsperoSkate: mods layer: VFS mutex busy, /mods not mounted");
         return 0;
     }
     ++*(int *)(fs + 8);
@@ -77,7 +77,7 @@ static int mount_mods(void) {
     }
     --*(int *)(fs + 8);
     scePthreadMutexUnlock((OrbisPthreadMutex *)fs);
-    rs_log("OrbiSkate: mods layer: VFS /mods -> %s: %s", MODS_ROOT, ok ? "mounted" : "FAILED");
+    rs_log("ProsperoSkate: mods layer: VFS /mods -> %s: %s", MODS_ROOT, ok ? "mounted" : "FAILED");
     return ok;
 }
 
@@ -93,7 +93,7 @@ static uint64_t layer_prefix_moved(uint64_t manager, uint8_t *set, int kind, uin
         if (oodle)
             modmerge_run(oodle); // writes MODS_ROOT/patch/ when the mods changed; the game waits
         else
-            rs_log("OrbiSkate: mods layer: no Oodle decoder, mods not merged");
+            rs_log("ProsperoSkate: mods layer: no Oodle decoder, mods not merged");
         g_prefix_mode = mount_mods() ? 1 : 2;
     }
     if (kind == 2 && g_prefix_mode == 1 && set && readable((uintptr_t)text, 16, NULL, NULL)) {
@@ -109,7 +109,7 @@ static uint64_t layer_prefix_moved(uint64_t manager, uint8_t *set, int kind, uin
         }
         if (g_prefix_lines < 8) {
             g_prefix_lines++;
-            rs_log("OrbiSkate: mods layer: Patch prefix '%s' -> '%s' (set %p, from 0x%lx)", seen, (const char *)text,
+            rs_log("ProsperoSkate: mods layer: Patch prefix '%s' -> '%s' (set %p, from 0x%lx)", seen, (const char *)text,
                    (void *)set, (unsigned long)((uintptr_t)__builtin_return_address(0) - g_base + 0x400000));
         }
     }

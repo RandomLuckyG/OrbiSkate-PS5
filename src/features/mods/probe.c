@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods phase 0 (notes/re/mods_layout_mount.md): logs the layout of the game's data and of its download area, and copies
-// the top-level TOC files to /data/OrbiSkate/probe/ for the PC. File I/O only, on its own thread: never touches the game.
+// the top-level TOC files to /data/ProsperoSkate/probe/ for the PC. File I/O only, on its own thread: never touches the game.
 
 #include "core/common.h"
 #include "features/mods/probe.h"
 
-#define PROBE_DIR "/data/OrbiSkate/probe"
+#define PROBE_DIR "/data/ProsperoSkate/probe"
 #define PROBE_MAX_LINES 600
 #define PROBE_MAX_READS 64 // getdents calls per directory: a PFS directory that never ends cannot hold the thread
 

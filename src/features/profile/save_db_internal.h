@@ -16,7 +16,7 @@
 #include "features/profile/save_db.h"
 #include "plugin/log.h"
 
-#define RS_SAVE_DIR "/data/OrbiSkate"
+#define RS_SAVE_DIR "/data/ProsperoSkate"
 #define RS_SAVE_TMP RS_SAVE_DB_PATH ".new"
 #define RS_SAVE_STACK_SIZE (256u * 1024u)
 // FreeBSD open flags and sceKernel error code.

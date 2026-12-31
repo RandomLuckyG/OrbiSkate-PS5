@@ -3,6 +3,8 @@
 #include "core/common.h"
 #include "features/assets/game_textures.h"
 #include "features/overlay/overlay.h"
+#include "features/render/fps60.h"
+#include "features/skater/tuning.h"
 #include "plugin/notify.h"
 #include <time.h>
 
@@ -55,10 +57,11 @@ static const struct {
 // reskate-levels.json, which the mod merge writes to its patch (src/modmerge/vfs/levels.h). Read by the first client
 // tick, after the merge; g_custom_count is set last, so a menu only sees whole rows.
 // ponytail: 32 of the 256 maps a merge may list, raise RS_CUSTOM_MAX if mods ship more.
-#define RS_CUSTOM_LEVELS "/data/OrbiSkateMods/patch/levels.txt"
+#define RS_CUSTOM_LEVELS "/data/ProsperoSkateMods/patch/levels.txt"
 #define RS_CUSTOM_MAX 32
 static struct {
     char id[65], asset[256], name[97], start[97], mod[128]; // mod: its folder, empty in a levels.txt before 2026-11-24
+    uint32_t mesh_kb; // its own meshes, 0 not known (a levels.txt before 2026-12-31)
 } g_custom[RS_CUSTOM_MAX];
 static volatile int g_custom_count;
 
@@ -83,6 +86,10 @@ static void read_custom_maps(void) {
         char *mod = strchr(start + 1, '\t');
         if (mod)
             *mod++ = 0;
+        char *meshes = mod ? strchr(mod, '\t') : NULL;
+        if (meshes)
+            *meshes++ = 0;
+        g_custom[count].mesh_kb = meshes ? (uint32_t)strtoul(meshes, NULL, 10) : 0;
         const char *leaf = strrchr(line, '/');
         // the id the session map publishes (64 characters at most): custom_<level folder>, lower case
         snprintf(g_custom[count].id, sizeof(g_custom[count].id), "custom_%s", leaf ? leaf + 1 : line);
@@ -93,7 +100,7 @@ static void read_custom_maps(void) {
         snprintf(g_custom[count].name, sizeof(g_custom[count].name), "%s", name);
         snprintf(g_custom[count].start, sizeof(g_custom[count].start), "%s", start + 1);
         snprintf(g_custom[count].mod, sizeof(g_custom[count].mod), "%s", mod ? mod : "");
-        rs_log("OrbiSkate: travel: custom map '%s' (%s)", g_custom[count].name, g_custom[count].asset);
+        rs_log("ProsperoSkate: travel: custom map '%s' (%s)", g_custom[count].name, g_custom[count].asset);
         count++;
     }
     __sync_synchronize();
@@ -229,7 +236,7 @@ static void log_travel_call(const char *what, const char *a, const char *b, int 
         read_cstr((uint64_t)b, tb, sizeof(tb));
     volatile uint64_t *slot = expression_slot();
     uint64_t vm = slot ? *slot : 0, resource = vm ? stall_u64(vm + ADDR_VM_RESOURCE) : 0;
-    rs_log("OrbiSkate: [+%lu ms] travel: %s '%s' '%s' -> %s (expression key 0x%x)", elapsed_ms(), what, ta, tb,
+    rs_log("ProsperoSkate: [+%lu ms] travel: %s '%s' '%s' -> %s (expression key 0x%x)", elapsed_ms(), what, ta, tb,
            d >= 0 ? RS_DESTINATIONS[d].id : "not local", resource && resource != ~0ull ? (unsigned)stall_u32(resource + ADDR_EXPRESSION_KEY) : 0u);
 }
 
@@ -238,7 +245,7 @@ static int queue_travel(int d, const char *route) {
         return 0;
     g_travel_pending = d + 1;
     g_current_destination = d;
-    rs_log("OrbiSkate: [+%lu ms] travel: %s to '%s' queued (%s)", elapsed_ms(), RS_DESTINATIONS[d].name,
+    rs_log("ProsperoSkate: [+%lu ms] travel: %s to '%s' queued (%s)", elapsed_ms(), RS_DESTINATIONS[d].name,
            RS_DESTINATIONS[d].asset, route);
     return 1;
 }
@@ -288,7 +295,7 @@ void travel_from_expression(uint64_t vm, int after) {
     int d = known ? destination_in_vm(vm) : destination_scan(vm);
     static volatile int s_logged;
     if (__sync_fetch_and_add(&s_logged, 1) < 24)
-        rs_log("OrbiSkate: [+%lu ms] travel: graph 0x%08x ran -> %s", elapsed_ms(), key,
+        rs_log("ProsperoSkate: [+%lu ms] travel: graph 0x%08x ran -> %s", elapsed_ms(), key,
                d >= 0 ? RS_DESTINATIONS[d].id : "no local destination");
     // Only after the run: set before, the busy byte could change the graph's branch and leave its page empty.
     if (d >= 0 && !g_travel_pending && session_map_allows_travel(d)) { // a session guest follows the host (session_map.c)
@@ -330,7 +337,7 @@ static void attribute_request_hook(const char *const *attributes, uint64_t optio
 
 void hook_travel(void) {
     if (!cfg_enabled("local_travel")) {
-        rs_log("OrbiSkate: local_travel disabled (local_travel=0)");
+        rs_log("ProsperoSkate: local_travel disabled (local_travel=0)");
         return;
     }
     g_find = checked_function("model_find");
@@ -341,7 +348,7 @@ void hook_travel(void) {
     g_prepare = (prepare_fn)checked_function("travel_prepare");
     if (!g_find || !g_value || !g_create || !g_publish || !g_assign || !g_prepare ||
         !checked_site(&ADDR_CHALLENGE_SITES[3], "challenge_dispatch")) {
-        rs_log("OrbiSkate: local_travel: a function MISMATCH, nothing hooked");
+        rs_log("ProsperoSkate: local_travel: a function MISMATCH, nothing hooked");
         g_find = 0;
         return;
     }
@@ -379,63 +386,43 @@ static uint64_t record(uint64_t model, uint64_t type, const char *id) {
     return h ? h : g_create(model, type, name_hash(id), 0, 0, 2);
 }
 
-// WORKAROUND (map_restart): leaving a custom map hangs on this console (three render items of the map are never
-// removed, notes/re/runtime_client_tick.md), while the first load of a boot works. So leaving one restarts the game:
-// the destination is kept in a file, the launcher restarts on its flag, and the next boot travels there from San Van.
-#define RS_GOTO "/data/OrbiSkate/goto.txt"
-int travel_level_index(const char *asset);
-int travel_queue_destination(int index);
-
-static int restart_instead(const char *asset) {
-    static int restarting;
-    if (restarting)
-        return 1; // one restart at a time: a second pick is dropped
-    if (!cfg_enabled("map_restart") || !travel_is_custom_map(load_screen_level()))
-        return 0;
-    FILE *f = fopen(RS_GOTO, "w");
-    if (!f)
-        return 0;
-    fprintf(f, "%ld\n%s", (long)time(NULL), asset);
-    fclose(f);
-    if (!(f = fopen("/data/OrbiSkate/restart.flag", "w")))
-        return 0;
-    fclose(f);
-    restarting = 1;
-    overlay_menu_close(); // nothing else to pick while the game is going away
-    rs_notify("Restarting skate. to load the map...");
-    rs_log("OrbiSkate: [+%lu ms] travel: leaving a custom map, restarting the game to go to '%s'", elapsed_ms(), asset);
-    return 1;
-}
-
-// The travel a restart left behind: taken once, a few seconds after San Van is up.
-static void travel_after_restart(uint32_t state) {
-    static int done;
-    static uint64_t since;
-    if (done || state != 13 || !ieq(load_screen_level(), RS_BAM_LEVEL))
+#ifdef RS_TEST_COMMANDS
+// Only in a test build (make TEST=1): what go.txt says, while the game runs. "travel <asset>", "set <key> <0/1>", "preset <name>=<0/1>".
+static void remote_tick(void) {
+    static uint64_t next;
+    const uint64_t now = sceKernelGetProcessTime();
+    if (now < next)
         return;
-    if (!since)
-        since = sceKernelGetProcessTime();
-    if (sceKernelGetProcessTime() - since < 8000000)
-        return;
-    done = 1;
-    char when[32] = "", asset[256] = "";
-    FILE *f = fopen(RS_GOTO, "r");
+    next = now + 1000000;
+    FILE *f = fopen("/data/ProsperoSkate/go.txt", "r");
     if (!f)
         return;
-    if (!fgets(when, sizeof(when), f) || !fgets(asset, sizeof(asset), f))
-        asset[0] = 0;
-    fclose(f);
-    remove(RS_GOTO);
-    // a restart that was interrupted must not send a later, unrelated boot somewhere
-    if (time(NULL) - (time_t)atol(when) > 300) {
-        rs_log("OrbiSkate: [+%lu ms] travel: the destination kept for a restart is old, ignored", elapsed_ms());
-        return;
+    char line[300], key[64];
+    int value;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        rs_log("ProsperoSkate: [+%lu ms] go: %s", elapsed_ms(), line);
+        if (!strncmp(line, "travel ", 7)) {
+            const int i = travel_level_index(line + 7);
+            if (i >= 0)
+                travel_queue_destination(i);
+        } else if (sscanf(line, "set %63s %d", key, &value) == 2) {
+            if (!strcmp(key, "fps60"))
+                fps60_set_enabled(value);
+            else
+                cfg_set(key, value);
+        } else if (!strncmp(line, "preset ", 7) && strchr(line, '=')) {
+            char *to = strchr(line, '=');
+            *to = 0;
+            for (int i = 0; i < rs_tuning_presets(); i++)
+                if (!strcmp(rs_tuning_preset(i, NULL), line + 7))
+                    rs_tuning_preset_set(i, atoi(to + 1));
+        }
     }
-    const int i = travel_level_index(asset);
-    rs_log("OrbiSkate: [+%lu ms] travel: after the restart, on to '%s' (%d)", elapsed_ms(), asset, i);
-    if (i >= 0 && !ieq(asset, RS_BAM_LEVEL))
-        travel_queue_destination(i);
+    fclose(f);
+    remove("/data/ProsperoSkate/go.txt");
 }
+#endif
 
 // Client tick: ReSkate update_location_travel. Publishes the catalogs once per owner when the game's are empty, then
 // runs a queued travel. ponytail: no model write lock, as neighborhoods.c.
@@ -444,20 +431,20 @@ void update_travel(uint64_t client) {
     static int s_logged, s_custom_read;
     if (!s_custom_read++)
         read_custom_maps();
+#ifdef RS_TEST_COMMANDS
+    remote_tick();
+#endif
     if (!g_find)
         return;
     int pending = g_travel_pending;
     if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0)) {
         const int i = pending - 1;
-        if (restart_instead(destination_asset(i)))
-            return;
         // a custom map's start point (levels.txt, empty when its manifest names several): the registry has none for it
         request_level(client, destination_asset(i), i >= (int)RS_MENU_DEST_COUNT ? g_custom[i - RS_MENU_DEST_COUNT].start : NULL);
         if (g_busy_held)
             g_busy_held = 2;
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
-    travel_after_restart(state);
     if (g_busy_held == 2 && state != 13)
         g_busy_held = 3;
     else if (g_busy_held == 3 && state == 13)
@@ -476,12 +463,12 @@ void update_travel(uint64_t client) {
         return;
     if (!type_ok(location_type, 0xf2b75989u, 0xc0) || !type_ok(access_type, 0x3d9c0623u, 0x28)) {
         if (!s_logged++)
-            rs_log("OrbiSkate: travel: location/access record types not ready or MISMATCH");
+            rs_log("ProsperoSkate: travel: location/access record types not ready or MISMATCH");
         return;
     }
     s_done_owner = owner;
     if (list_count(model, locations) || list_count(model, access)) {
-        rs_log("OrbiSkate: [+%lu ms] travel: the game has its own catalogs, left as is", elapsed_ms());
+        rs_log("ProsperoSkate: [+%lu ms] travel: the game has its own catalogs, left as is", elapsed_ms());
         return;
     }
     uint64_t empty_string = g_base + ADDR_EMPTY_STRING, empty_array = g_base + ADDR_EMPTY_ARRAY;
@@ -510,7 +497,7 @@ void update_travel(uint64_t client) {
         b[0xb4] = 1; // unlocked, no required entitlement
         uint64_t h = record(model, location_type, RS_DESTINATIONS[i].id);
         if (!h || !g_publish(model, h, location_type, v)) {
-            rs_log("OrbiSkate: [+%lu ms] travel: location '%s' publish failed", elapsed_ms(), RS_DESTINATIONS[i].id);
+            rs_log("ProsperoSkate: [+%lu ms] travel: location '%s' publish failed", elapsed_ms(), RS_DESTINATIONS[i].id);
             return;
         }
         refs.v[i][0] = (uint64_t)RS_DESTINATIONS[i].id;
@@ -529,7 +516,7 @@ void update_travel(uint64_t client) {
                                 empty_string};
         uint64_t h = record(model, access_type, RS_ACCESS_POINTS[i].id);
         if (!h || !g_publish(model, h, access_type, v)) {
-            rs_log("OrbiSkate: [+%lu ms] travel: access point '%s' publish failed", elapsed_ms(), RS_ACCESS_POINTS[i].id);
+            rs_log("ProsperoSkate: [+%lu ms] travel: access point '%s' publish failed", elapsed_ms(), RS_ACCESS_POINTS[i].id);
             return;
         }
         refs.v[i][0] = (uint64_t)RS_ACCESS_POINTS[i].id;
@@ -548,7 +535,7 @@ void update_travel(uint64_t client) {
         dispatch(game_ctx, g_base + ADDR_TRAVEL_LOCATION_EVENT, &event, options, 0);
         dispatch(game_ctx, g_base + ADDR_TRAVEL_ACCESS_EVENT, &event, options, 0);
     }
-    rs_log("OrbiSkate: [+%lu ms] travel: owner 0x%lx, %u destination(s) and %u access point(s) published (%d/2 list(s))",
+    rs_log("ProsperoSkate: [+%lu ms] travel: owner 0x%lx, %u destination(s) and %u access point(s) published (%d/2 list(s))",
            elapsed_ms(), (unsigned long)owner, (unsigned)RS_DESTINATION_COUNT, (unsigned)RS_ACCESS_COUNT, listed);
 }
 
@@ -605,6 +592,14 @@ int travel_is_custom_map(const char *asset) {
     return 0;
 }
 
+// KiB of the map's own meshes as the merge measured them, 0 not known.
+uint32_t travel_custom_mesh_kb(const char *asset) {
+    for (int i = 0; i < g_custom_count; i++)
+        if (ieq(g_custom[i].asset, asset))
+            return g_custom[i].mesh_kb;
+    return 0;
+}
+
 int travel_level_index(const char *asset) {
     for (int i = 0; asset && *asset && i < travel_destination_count(); i++)
         if (ieq(asset, destination_asset(i)))
@@ -612,7 +607,7 @@ int travel_level_index(const char *asset) {
     return -1;
 }
 #else
-void hook_travel(void) { rs_log("OrbiSkate: local_travel: no address for this game version"); }
+void hook_travel(void) { rs_log("ProsperoSkate: local_travel: no address for this game version"); }
 void travel_from_expression(uint64_t vm, int after) {}
 void update_travel(uint64_t client) {}
 int travel_destination_count(void) { return 0; }

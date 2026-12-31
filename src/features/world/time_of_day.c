@@ -118,7 +118,7 @@ static uint64_t ctor_hook(uint64_t entity, uint64_t info, uint64_t data) {
         read_cstr(name, bundle, sizeof(bundle));
     int slot = tod_slot(bundle);
     if (__sync_fetch_and_add(&logs, 1) < TOD_BUNDLE_LOGS || slot)
-        rs_log("OrbiSkate: time_of_day: subworld reference 0x%lx bundle '%s'%s", (unsigned long)entity, bundle,
+        rs_log("ProsperoSkate: time_of_day: subworld reference 0x%lx bundle '%s'%s", (unsigned long)entity, bundle,
                slot ? " (time of day)" : "");
     if (!slot && (!bundle[0] || !cfg_enabled("world_layers") || !switchable_layer(bundle)))
         return r;
@@ -165,7 +165,7 @@ static void event_hook(uint64_t entity, const TodEvent *event) {
         uint64_t name = data && readable(data + ADDR_SUBWORLD_DATA_BUNDLE, 8, NULL, NULL) ? q64(data + ADDR_SUBWORLD_DATA_BUNDLE) : 0;
         char bundle[128] = "", line[512];
         read_cstr(name, bundle, sizeof(bundle));
-        int n = snprintf(line, sizeof(line), "OrbiSkate: [+%lu ms] time_of_day: event 0x%08x to '%s' (0x%lx) | calls",
+        int n = snprintf(line, sizeof(line), "ProsperoSkate: [+%lu ms] time_of_day: event 0x%08x to '%s' (0x%lx) | calls",
                          elapsed_ms(), id, bundle, (unsigned long)entity);
         walk_frames(line, sizeof(line), n, (uint64_t)__builtin_frame_address(0));
         rs_log("%s", line);
@@ -191,7 +191,7 @@ void hook_time_of_day(void) {
         !readable(vt + ADDR_SUBWORLD_VTABLE_EVENT, 8, NULL, NULL) || q64(vt + ADDR_SUBWORLD_VTABLE_EVENT) != handler ||
         !readable(ev + ADDR_EVENT_VTABLE_CLONE, 8, NULL, NULL) || q64(ev + ADDR_EVENT_VTABLE_CLONE) != clone) {
         g_status = "Game layout mismatch: time of day is off.";
-        rs_log("OrbiSkate: time_of_day: subworld layout MISMATCH, nothing hooked");
+        rs_log("ProsperoSkate: time_of_day: subworld layout MISMATCH, nothing hooked");
         return;
     }
     install_logging_hook("time_of_day_hooks", "subworld_dtor", &g_dtor_detour, (void *)dtor_hook, dtor_displaced,
@@ -245,7 +245,7 @@ static int ensure(TodNode *n, int want, int requested, int loaded, int *sent, co
         n->original = requested || loaded;
     n->pending = want, n->pending_ms = now;
     TodEvent event = {g_base + ADDR_ENTITY_EVENT_VTABLE, want ? TOD_EVENT_LOAD : TOD_EVENT_UNLOAD, 0};
-    rs_log("OrbiSkate: [+%lu ms] time_of_day: %s layer %d (entity 0x%lx, requested %d loaded %d)", now, want ? "load" : "unload",
+    rs_log("ProsperoSkate: [+%lu ms] time_of_day: %s layer %d (entity 0x%lx, requested %d loaded %d)", now, want ? "load" : "unload",
            n->slot, (unsigned long)n->entity, requested, loaded);
     g_event(n->entity, &event);
     *sent = 1;
@@ -310,7 +310,7 @@ void time_of_day_tick(void) {
     static int logged_seen = -1;
     if (seen != logged_seen) {
         logged_seen = seen;
-        rs_log("OrbiSkate: [+%lu ms] time_of_day: layers seen 0x%x, choice %d", now, seen, choice);
+        rs_log("ProsperoSkate: [+%lu ms] time_of_day: layers seen 0x%x, choice %d", now, seen, choice);
     }
 }
 

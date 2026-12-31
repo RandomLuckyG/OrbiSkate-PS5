@@ -76,6 +76,15 @@ were translated the same way.
 Déduit: everything in the maps that uses item 1138 still draws nothing on the bedroom. The other maps lose none of
 their own states.
 
+**What an item is (2026-12-31, both databases read on the PC, `test-results/merge-tools/dumpss.sh`):** a 168-byte record
+at `0x20 + 168 i`, one per compiled pass; its first u64 names the pass type (27 types on PC, 23 on PS4, 21 shared).
+`43f157ed9db98f28`, `50617ab4ef1dd93a`, `9a1b4b18d7aa5582` and `9303c108d77f41f4` exist on PC only (what they draw is not
+known); the PC's `3ee47251e3b4c2cc` is the PS4's `f3459a384d620019`.
+- 11 of the 20 lists left out in every map are only `43f1` passes: the PS4 game has no such pass, nothing to translate.
+- Item 1138 is the only pass of its states, type `43afd4c16b9b902d`. The two states both platforms have it in (list
+  1138 1220 1326 2298 3178) lost that pass on PS4. So there is no PS4 item for it, and no safe replacement. States with
+  it alone: Tokyo 297, Venice 223, Slop Rider 117. Which meshes use them is not known; look at them on the PC first.
+
 Stock round trip (lu): the PS4 DB and lookup read and written back without new states are byte-identical.
 
 Fix (stamp `merge 2026-11-24.10`, `resource/shader_state.cpp`): in the PS4 `dingolevel_root` bundle, the DB and lookup

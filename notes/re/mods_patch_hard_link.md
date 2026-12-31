@@ -31,3 +31,10 @@ Confidence: **probable** for the merge's use (the link itself is console-checked
 
 - The game reads the entries through the linked archives: the mods' meshes, sounds, chunks look and play as before.
 - The patch's disk use goes down by the size of the as-is entries (FTP listings show a link at its full size).
+
+## PS5: links do not work in `/data` (fw 13.60, 2026-12-31)
+
+The launcher makes the link there, as root (`ps5/launcher/main.c`, `link_thread`). Every request of a five-mod boot merge got
+errno 2 (ENOENT), though the launcher had just found the source with `lstat`. Asked again from the PC, into a folder made for
+it (`test-results/ps5-scratch/linktest.py`): errno 2 too, so a missing folder is not the reason. Why is not known; that this
+file system takes no links is a guess. The merge copies the entries instead, as designed: it only costs disk space and time.

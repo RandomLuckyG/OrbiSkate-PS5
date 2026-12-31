@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-// printf that also appends to /data/OrbiSkate/launcher.log: the network connection may drop mid-load.
+// printf that also appends to /data/ProsperoSkate/launcher.log: the network connection may drop mid-load.
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // A text progress bar as a notification, at most one every 3 seconds (the game looks frozen meanwhile).
 void progress(int percent);

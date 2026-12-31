@@ -5,7 +5,7 @@
 #include <vector>
 
 #ifndef RS_MODS_DIR // a host test points it elsewhere
-#define RS_MODS_DIR "/data/OrbiSkateMods"
+#define RS_MODS_DIR "/data/ProsperoSkateMods"
 #endif
 
 // mods.json (written by the launcher): the enabled mods' folder names, highest priority first, as the merge reads it.

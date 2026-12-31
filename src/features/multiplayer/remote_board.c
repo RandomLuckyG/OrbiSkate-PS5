@@ -84,7 +84,7 @@ void remote_board_note_creation(uint64_t entity, uint64_t desc, const uint64_t *
     c->blueprint = rd64((uint64_t)params);
     c->entity = entity;
     if (n < 4)
-        rs_log("OrbiSkate: [+%lu ms] remote board: the game created a skateboard %p, blueprint %p, parent %p, creation list %p", elapsed_ms(),
+        rs_log("ProsperoSkate: [+%lu ms] remote board: the game created a skateboard %p, blueprint %p, parent %p, creation list %p", elapsed_ms(),
                (void *)entity, (void *)c->blueprint, (void *)rd64(desc + 0x10), (void *)rd64(desc + 0x158));
 }
 
@@ -107,7 +107,7 @@ static unsigned local_bones(uint64_t holder) {
     if (def != g_local_def && code(fn)) {
         unsigned n = (unsigned)((uint64_t (*)(uint64_t))fn)(def);
         g_local_count = n, g_local_def = def;
-        rs_log("OrbiSkate: [+%lu ms] remote board: local skateboard skeleton %p, %u bones%s", elapsed_ms(), (void *)def, n,
+        rs_log("ProsperoSkate: [+%lu ms] remote board: local skateboard skeleton %p, %u bones%s", elapsed_ms(), (void *)def, n,
                n == RS_BOARD_BONES ? "" : " (not sent)");
     }
     return def == g_local_def ? g_local_count : 0;
@@ -128,6 +128,15 @@ void remote_board_send(uint64_t comp, unsigned seq) {
         n += RS_BOARD_BONES * RS_BOARD_BONE_BYTES, d[1] |= 2;
     }
     online_send(ONLINE_BROADCAST, d, n);
+}
+
+int remote_board_local_bones(uint64_t comp, float world[16], float bones[16 * 12]) {
+    uint64_t le = comp ? rd64(rd64(comp + 0x18)) : 0, be = le ? board_of(comp, rd64(le + 0x20)) : 0, holder, buf;
+    if (!be || !world_of(be, world) || !holder_of(be, &holder) || local_bones(holder) != RS_BOARD_BONES ||
+        !(buf = pose_sync_holder_buffer(holder, RS_BOARD_BONES)))
+        return 0;
+    memcpy(bones, (const void *)buf, RS_BOARD_BONES * RS_BOARD_BONE_BYTES);
+    return 1;
 }
 
 // ---- remote boards ----
@@ -241,7 +250,7 @@ static const char *spawn(board *b, uint64_t re, uint64_t le) {
         release(result[1]);
     desc_destroy((uint64_t)(desc + 0x10));
     uint64_t e = result[0];
-    rs_log("OrbiSkate: [+%lu ms] remote board: created entity %p (vtable %s), bus %p, blueprint %p, list pages %u", elapsed_ms(), (void *)e,
+    rs_log("ProsperoSkate: [+%lu ms] remote board: created entity %p (vtable %s), bus %p, blueprint %p, list pages %u", elapsed_ms(), (void *)e,
            rd64(e) == g_base + ADDR_MP_BOARD_ENTITY_VTABLE ? "skateboard" : "OTHER", (void *)rd64(e + 0x40), (void *)blueprint,
            (uint32_t)list[4]);
     if (!e || e == lb)
@@ -304,7 +313,7 @@ static const char *spawn(board *b, uint64_t re, uint64_t le) {
     uint64_t own;
     __atomic_store_n(&b->holder, holder_of(e, &own) ? own : 0, __ATOMIC_RELEASE);
     __atomic_store_n(&b->entity, e, __ATOMIC_RELEASE);
-    rs_log("OrbiSkate: [+%lu ms] remote board: shown, entity %p, %u entities initialised, customization %p, holder %p (enable %s) at %.2f %.2f %.2f",
+    rs_log("ProsperoSkate: [+%lu ms] remote board: shown, entity %p, %u entities initialised, customization %p, holder %p (enable %s) at %.2f %.2f %.2f",
            elapsed_ms(), (void *)e, n, (void *)cust, (void *)holder, code(enable) ? "called" : "NOT called", root[12], root[13], root[14]);
     return NULL;
 }
@@ -318,7 +327,7 @@ void remote_board_remove(int slot, const char *why, int destroy) {
     __atomic_store_n(&b->entity, 0, __ATOMIC_RELEASE);
     b->has_root = 0, b->failed = 0, b->bones_at = 0, b->collision = 0;
     if (e)
-        rs_log("OrbiSkate: [+%lu ms] remote board: slot %d %s (%s), entity %p, placed %u times, bones written %u times", elapsed_ms(),
+        rs_log("ProsperoSkate: [+%lu ms] remote board: slot %d %s (%s), entity %p, placed %u times, bones written %u times", elapsed_ms(),
                slot, destroy ? pose_sync_destroy_entity(e, g_base + ADDR_MP_BOARD_ENTITY_VTABLE, b->context) : "forgotten with its level",
                why, (void *)e, b->placed, b->posed);
 }
@@ -339,7 +348,7 @@ void remote_board_tick(int slot, uint64_t re, uint64_t le) {
     const char *why = spawn(b, re, le);
     b->failed = why != NULL, b->local = le;
     if (why)
-        rs_log("OrbiSkate: [+%lu ms] remote board: slot %d not shown: %s", elapsed_ms(), slot, why);
+        rs_log("ProsperoSkate: [+%lu ms] remote board: slot %d not shown: %s", elapsed_ms(), slot, why);
 }
 
 uint64_t remote_board_local(void) {
@@ -364,7 +373,7 @@ void remote_board_apply(int slot) {
         return;
     place(e, b->root);
     if (++b->placed == 1)
-        rs_log("OrbiSkate: [+%lu ms] remote board: slot %d first placement at %.2f %.2f %.2f", elapsed_ms(), slot, b->root[12],
+        rs_log("ProsperoSkate: [+%lu ms] remote board: slot %d first placement at %.2f %.2f %.2f", elapsed_ms(), slot, b->root[12],
                b->root[13], b->root[14]);
 }
 // ---- board_render_pose hook (ReSkate render_pose_hook / apply_render_pose; notes/re/multiplayer_board_render_pose.md) ----
@@ -390,7 +399,7 @@ static uint64_t render_hook(uint64_t holder, uint64_t rd) {
                                                                                           : NULL;
         if (why) {
             if (why != b->pose_why)
-                rs_log("OrbiSkate: [+%lu ms] remote board: slot %d bones not written: %s", elapsed_ms(), s, why);
+                rs_log("ProsperoSkate: [+%lu ms] remote board: slot %d bones not written: %s", elapsed_ms(), s, why);
             b->pose_why = why;
             break;
         }
@@ -401,7 +410,7 @@ static uint64_t render_hook(uint64_t holder, uint64_t rd) {
             memcpy(dst, in, 12), memcpy(dst + 4, in + 4, 16), memcpy(dst + 8, in + 8, 12);
         }
         if (__atomic_add_fetch(&b->posed, 1, __ATOMIC_RELAXED) == 1)
-            rs_log("OrbiSkate: [+%lu ms] remote board: slot %d bones written to the renderer, holder %p, buffer %p", elapsed_ms(), s,
+            rs_log("ProsperoSkate: [+%lu ms] remote board: slot %d bones written to the renderer, holder %p, buffer %p", elapsed_ms(), s,
                    (void *)holder, (void *)buf);
         break;
     }
@@ -414,7 +423,7 @@ void hook_remote_board(void) {
     // The interface slot that calls it must be the one read in IDA, or the function is not the board's render pose.
     uint64_t slot = g_base + ADDR_MP_BOARD_RENDER_IFACE_VTABLE + 0x18;
     if (!readable(slot, 8, NULL, NULL) || *(const uint64_t *)slot != g_base + ADDR_MP_BOARD_RENDER_IFACE) {
-        rs_log("OrbiSkate: remote board: render pose interface slot differs, board bones not hooked");
+        rs_log("ProsperoSkate: remote board: render pose interface slot differs, board bones not hooked");
         return;
     }
     // push rbp; mov rbp,rsp; push r15,r14,r13,r12,rbx; sub rsp,0x78  (17 bytes, no RIP-relative operand)
@@ -432,6 +441,7 @@ void remote_board_tick(int slot, uint64_t remote_skater, uint64_t local_skater) 
 void remote_board_apply(int slot) { (void)slot; }
 void remote_board_remove(int slot, const char *why, int destroy) { (void)slot, (void)why, (void)destroy; }
 uint64_t remote_board_local(void) { return 0; }
+int remote_board_local_bones(uint64_t c, float w[16], float b[16 * 12]) { (void)c, (void)w, (void)b; return 0; }
 uint64_t remote_board_entity(int slot) { (void)slot; return 0; }
 int remote_board_root(int slot, float m[16], int *collision) { (void)slot, (void)m; return *collision = 0, 0; }
 #endif

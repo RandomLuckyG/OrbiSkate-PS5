@@ -9,7 +9,7 @@
 
 #include <math.h>
 
-#define FP_DEFAULTS {.board_only = 1, .stabilize = 1, .follow_flips = 1, .smoothing = 60, .head_pitch = 86, .bob = 25, \
+#define FP_DEFAULTS {.board_only = 0, .stabilize = 1, .follow_flips = 1, .smoothing = 60, .head_pitch = 86, .bob = 25, \
     .hide_head = 1, .up = 50, .down = 50, .left = 50, .right = 50, .rotation = {-15, 0, 0}} // 15 degrees down: the board in view
 static RsFirstPersonSettings g_set = FP_DEFAULTS;
 static volatile int g_on;
@@ -45,10 +45,11 @@ int rs_first_person_on_foot(void) {
     return held_foot;
 }
 
+// fp_foot_third: a new name, so that the old default (1, kept in every menu.ini as fp_board_only) does not come back.
 // The settings kept in menu.ini: read once on the first tick, written (only what changed) when the menu edits them.
 static volatile int g_loaded;
 #define FP_SAVED(X)                                                                                                                      \
-    X("fp_fov", g_set.fov, 0, 120) X("fp_stabilize", g_set.stabilize, 0, 1) X("fp_board_only", g_set.board_only, 0, 1) X("fp_flips", g_set.follow_flips, 0, 1)                      \
+    X("fp_fov", g_set.fov, 0, 120) X("fp_stabilize", g_set.stabilize, 0, 1) X("fp_foot_third", g_set.board_only, 0, 1) X("fp_flips", g_set.follow_flips, 0, 1)                      \
     X("fp_hide_head", g_set.hide_head, 0, 1) X("fp_smoothing", g_set.smoothing, 0, 100) X("fp_head_pitch", g_set.head_pitch, 0, 100)    \
     X("fp_head_roll", g_set.head_roll, 0, 100) X("fp_bob", g_set.bob, 0, 100) X("fp_off_x", g_set.offset[0], -3, 3)                      \
     X("fp_off_y", g_set.offset[1], -3, 3) X("fp_off_z", g_set.offset[2], -3, 3) X("fp_rot_p", g_set.rotation[0], -180, 180)              \

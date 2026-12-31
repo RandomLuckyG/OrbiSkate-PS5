@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/world/mesh_pool.h"
 
 typedef void (*local_level_request_fn)(uint64_t, void *, void *, uint32_t);
 typedef void *(*string_assign_fn)(void *, const char *, uint32_t);
@@ -24,17 +25,17 @@ void log_description(uint64_t d) {
         char str[160] = "";
         if (read_u64(d + 8 + 8 * (uint64_t)i, &sp))
             read_cstr(sp, str, sizeof(str));
-        rs_log("OrbiSkate:   desc %s = 0x%lx '%s'", fields[i], (unsigned long)ghidra(sp), str);
+        rs_log("ProsperoSkate:   desc %s = 0x%lx '%s'", fields[i], (unsigned long)ghidra(sp), str);
     }
     uint64_t attrs = 0;
     if (read_u64(d, &attrs)) {
         uint64_t n = stall_u32(attrs - 4) & 0x7fffffff;
-        rs_log("OrbiSkate:   desc attributes +0x00 = 0x%lx, count %lu", (unsigned long)ghidra(attrs), (unsigned long)n);
+        rs_log("ProsperoSkate:   desc attributes +0x00 = 0x%lx, count %lu", (unsigned long)ghidra(attrs), (unsigned long)n);
         for (uint64_t i = 0; i < n && i < 16; i++) {
             char k[96] = "", v[96] = "";
             read_cstr(stall_u64(attrs + 16 * i), k, sizeof(k));
             read_cstr(stall_u64(attrs + 16 * i + 8), v, sizeof(v));
-            rs_log("OrbiSkate:     attribute %lu: '%s' = '%s'", (unsigned long)i, k, v);
+            rs_log("ProsperoSkate:     attribute %lu: '%s' = '%s'", (unsigned long)i, k, v);
         }
     }
 }
@@ -55,7 +56,7 @@ static uint64_t find_level(const char *asset, int log_all) {
             continue;
         read_cstr(name_ptr, name, sizeof(name));
         if (log_all)
-            rs_log("OrbiSkate:   level %lu: %s", (unsigned long)((it - begin) / 8), name);
+            rs_log("ProsperoSkate:   level %lu: %s", (unsigned long)((it - begin) / 8), name);
         if (!found && ieq(name, asset))
             found = meta;
     }
@@ -70,23 +71,23 @@ int request_level(uint64_t client, const char *lm_path, const char *lm_start) {
     uint64_t slot = 0;
     if (!read_u64(*(const volatile uint64_t *)client + ADDR_CLIENT_VTABLE_LEVEL_REQUEST, &slot) ||
         slot != g_base + find_site("local_level_request")->offset) {
-        rs_log("OrbiSkate: level_request: client vtable +0x%x = 0x%lx, not rs_local_level_request, nothing requested",
+        rs_log("ProsperoSkate: level_request: client vtable +0x%x = 0x%lx, not rs_local_level_request, nothing requested",
                ADDR_CLIENT_VTABLE_LEVEL_REQUEST, (unsigned long)slot);
         return 0;
     }
     static int s_listed;
     if (!s_listed++)
-        rs_log("OrbiSkate: level registry:");
+        rs_log("ProsperoSkate: level registry:");
     int lm_none = !lm_path;
     uint64_t root = find_level(RS_ROOT_LEVEL, s_listed == 1), bam = lm_none ? 0 : find_level(lm_path, 0);
     uint64_t root_name = 0, bam_name = 0;
     if (!lm_none && !bam && lm_start) {
         bam_name = (uint64_t)lm_path; // a custom map: only its manifest knows it
-        rs_log("OrbiSkate: level_request: '%s' not in the registry, requested as a custom map at '%s'", lm_path, lm_start);
+        rs_log("ProsperoSkate: level_request: '%s' not in the registry, requested as a custom map at '%s'", lm_path, lm_start);
     }
     if (!root || !read_u64(root + ADDR_LEVEL_META_NAME, &root_name) ||
         (!lm_none && !bam_name && (!bam || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)))) {
-        rs_log("OrbiSkate: level_request: root 0x%lx / lm_level '%s' 0x%lx not registered, nothing requested",
+        rs_log("ProsperoSkate: level_request: root 0x%lx / lm_level '%s' 0x%lx not registered, nothing requested",
                (unsigned long)root, lm_none ? "none" : lm_path, (unsigned long)bam);
         return 0;
     }
@@ -101,11 +102,12 @@ int request_level(uint64_t client, const char *lm_path, const char *lm_start) {
     if (!lm_none && lm_start && *lm_start)
         assign(&desc[3], lm_start, (uint32_t)strlen(lm_start)); // +0x18 lm_start
     ((uint8_t *)desc)[0x2c] = flag;
-    rs_log("OrbiSkate: [+%lu ms] level_request: %s + %s, flag %u, calling rs_local_level_request(0x%lx)", elapsed_ms(),
+    rs_log("ProsperoSkate: [+%lu ms] level_request: %s + %s, flag %u, calling rs_local_level_request(0x%lx)", elapsed_ms(),
            (const char *)root_name, lm_none ? "(no lm_level)" : (const char *)bam_name, flag, (unsigned long)client);
+    mesh_pool_for_load(lm_none ? NULL : (const char *)bam_name);
     ((local_level_request_fn)(g_base + find_site("local_level_request")->offset))(client, desc, NULL, 0);
     ((level_description_destroy_fn)(g_base + find_site("level_description_destroy")->offset))(desc);
-    rs_log("OrbiSkate: [+%lu ms] level_request: returned", elapsed_ms());
+    rs_log("ProsperoSkate: [+%lu ms] level_request: returned", elapsed_ms());
     return 1;
 }
 
@@ -137,7 +139,7 @@ void request_baseline(uint64_t client) {
     if (!readable(at, sizeof(ADDR_REQUEST_BASELINE_CODE_BYTES), NULL, NULL) ||
         memcmp((const void *)at, ADDR_REQUEST_BASELINE_CODE_BYTES, sizeof(ADDR_REQUEST_BASELINE_CODE_BYTES)) != 0) {
         refused = 1;
-        rs_log("OrbiSkate: request_baseline: bytes of rs_client_ghost_request_baseline MISMATCH, nothing sent");
+        rs_log("ProsperoSkate: request_baseline: bytes of rs_client_ghost_request_baseline MISMATCH, nothing sent");
         return;
     }
     uint64_t ctx = stall_u64(cg + 0x22d8);
@@ -145,7 +147,7 @@ void request_baseline(uint64_t client) {
     uint64_t send = stall_u64(stall_u64(sender) + 0x160);
     if (ctx == ~0ull || !sender || sender == ~0ull || send < g_base || send >= g_seg_end) {
         refused = 1;
-        rs_log("OrbiSkate: request_baseline: sender 0x%lx / send 0x%lx not usable, nothing sent", (unsigned long)sender,
+        rs_log("ProsperoSkate: request_baseline: sender 0x%lx / send 0x%lx not usable, nothing sent", (unsigned long)sender,
                (unsigned long)send);
         return;
     }
@@ -156,10 +158,10 @@ void request_baseline(uint64_t client) {
     *(uint32_t *)(msg + 0x2c) = 2;
     *(uint32_t *)(msg + 0x40) = (uint32_t)id;
     sent = 1; // once per process
-    rs_log("OrbiSkate: [+%lu ms] request_baseline: level id %lu, flags 0x%lx, sender 0x%lx send Ghidra 0x%lx", elapsed_ms(),
+    rs_log("ProsperoSkate: [+%lu ms] request_baseline: level id %lu, flags 0x%lx, sender 0x%lx send Ghidra 0x%lx", elapsed_ms(),
            (unsigned long)id, (unsigned long)flags, (unsigned long)sender, (unsigned long)ghidra(send));
     ((send_message_fn)send)(sender, msg);
-    rs_log("OrbiSkate: [+%lu ms] request_baseline: returned, flags now 0x%lx", elapsed_ms(),
+    rs_log("ProsperoSkate: [+%lu ms] request_baseline: returned, flags now 0x%lx", elapsed_ms(),
            (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
 }
 
@@ -174,7 +176,7 @@ static void local_level_request_hook(uint64_t client, void *desc, void *p3, uint
     uintptr_t ret = (uintptr_t)__builtin_return_address(0);
     uint64_t d = (uint64_t)desc, vt = 0;
     read_u64(client, &vt);
-    rs_log("OrbiSkate: [+%lu ms] rs_local_level_request(client 0x%lx vtable Ghidra 0x%lx, desc 0x%lx, p3 0x%lx, p4 0x%x) from Ghidra 0x%lx",
+    rs_log("ProsperoSkate: [+%lu ms] rs_local_level_request(client 0x%lx vtable Ghidra 0x%lx, desc 0x%lx, p3 0x%lx, p4 0x%x) from Ghidra 0x%lx",
            elapsed_ms(), (unsigned long)client, (unsigned long)ghidra(vt), (unsigned long)d, (unsigned long)(uint64_t)p3, p4,
            (unsigned long)ghidra(ret));
     log_description(d);

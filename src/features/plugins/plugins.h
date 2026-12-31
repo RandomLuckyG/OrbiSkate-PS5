@@ -9,6 +9,7 @@
 extern "C" {
 #endif
 void plugins_tick(void); // client tick (game thread): loads the plugins on the first call, then their tick handlers
+int plugins_state(void); // 0 not loaded, 1 running, 2 stopped until the next start of the game, 3 turned off after a start that did not finish
 // game_ps4.cpp, for the camera height write (native_settings.c, any thread): a plugin's camera in the button's cycle,
 // 0 none, 1 in it and off, 2 in it and on; and the step the button asks of it.
 int rs_plugin_camera_cycle(void);
@@ -27,6 +28,7 @@ typedef struct {
     float value, low, high, step; // slider
     char format[32];   // slider: printf of one float
 } RsPageWidget;
+int plugins_page_mod(int plugin, char *mod, int size);          // the mod (its folder in the mods' folder) a page belongs to
 int plugins_pages(int *plugin, char (*titles)[32], int most);   // the running plugins' pages: plugin number, title
 int plugins_page(int plugin, RsPageWidget *out, int most);      // that page, built from now while asked: -1 not yet
 void plugins_page_act(const char *id, int on);                  // a toggle switched (its new state) or a button pressed

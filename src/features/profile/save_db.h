@@ -5,7 +5,7 @@
 
 // Local save database, same SQLite schema as ReSkate (Engine/Core/Storage/save_database.cpp,
 // Extension/Profile/database_schema.cpp), so a console save can be opened by the PC build.
-#define RS_SAVE_DB_PATH "/data/OrbiSkate/profile.sqlite3"
+#define RS_SAVE_DB_PATH "/data/ProsperoSkate/profile.sqlite3"
 
 // Starts the save thread: it creates the database if missing, then reopens and verifies it.
 // Never touches the game. Returns 0 if the thread could not be created.
@@ -32,7 +32,7 @@ void save_db_record_play_event(const char *id);
 void save_db_set_play_event_count(const char *id, int count, int at_least);
 
 // Challenge catalog, written on the PC by pc/catalog/challenges.py (ReSkate ChallengeDefinition).
-#define RS_CHALLENGES_PATH "/data/OrbiSkate/challenges.json"
+#define RS_CHALLENGES_PATH "/data/ProsperoSkate/challenges.json"
 typedef struct {
     const char *id, *title_key, *feed_key, *short_description_key, *description_key;
     int optional;
@@ -122,7 +122,7 @@ int save_db_set_entitlement(const char *id, int owned);
 
 // Placed objects (ReSkate's objects.sqlite3, Extension/Objects/placements_store.cpp): one layout per map ("bam",
 // "grom", "mpr", "stadium_1"...), item = the build-kit item's lower-case own_bk key, rotation x,y,z,w.
-#define RS_PLACEMENTS_DB_PATH "/data/OrbiSkate/objects.sqlite3"
+#define RS_PLACEMENTS_DB_PATH "/data/ProsperoSkate/objects.sqlite3"
 // ponytail: fixed tables, raise them if the log reports a layout not kept.
 #define SAVE_DB_MAX_PLACED 2048
 #define SAVE_DB_MAX_PLACED_PER_MAP 1024 // ReSkate's limit
@@ -169,7 +169,7 @@ int save_db_native_option(int location, const char *key, SaveDbNativeOption *out
 int save_db_native_list(int location, SaveDbNativeOption *out, int max);
 
 // Cosmetic catalog, written on the PC by pc/catalog/cosmetics.py (ReSkate content_cache::Catalogs items, reserved()).
-#define RS_COSMETICS_PATH "/data/OrbiSkate/cosmetics.json"
+#define RS_COSMETICS_PATH "/data/ProsperoSkate/cosmetics.json"
 typedef struct {
     const char *key; // lower-case own_ asset key; the list is sorted by it (strcmp)
     const char *title, *description, *rarity_id, *group, *browser_category, *object_type; // NULL when absent

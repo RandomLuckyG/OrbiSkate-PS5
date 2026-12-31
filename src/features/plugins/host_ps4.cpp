@@ -39,7 +39,7 @@ dp::Game &ps4_game();  // game_ps4.cpp
 void ps4_game_tick();  // game_ps4.cpp
 
 #ifndef RS_PLUGIN_DATA
-#define RS_PLUGIN_DATA "/data/OrbiSkate/plugins" // a plugin's storage.json and data/ (ReSkate's mods/plugin_data/<id>)
+#define RS_PLUGIN_DATA "/data/ProsperoSkate/plugins" // a plugin's storage.json and data/ (ReSkate's mods/plugin_data/<id>)
 #endif
 
 // fn(arg) with rsp at `top` (16-byte aligned), back on the caller's stack after. fn throws nothing.
@@ -124,7 +124,7 @@ void sample_skater() {
 class Ps4Environment final : public dp::Environment {
 public:
     void log(dp::LogLevel level, std::string_view text) override {
-        rs_log("OrbiSkate: plugins: %s%.*s", level == dp::LogLevel::error ? "error: " : level == dp::LogLevel::warn ? "warning: " : "",
+        rs_log("ProsperoSkate: plugins: %s%.*s", level == dp::LogLevel::error ? "error: " : level == dp::LogLevel::warn ? "warning: " : "",
                static_cast<int>(text.size()), text.data());
     }
     void console(std::string_view text) override { console_print(std::string(text).c_str()); }
@@ -268,7 +268,7 @@ void read_tricks() {
 }
 
 void stop(const std::string &why) {
-    rs_log("OrbiSkate: plugins: %.200s, plugins stopped", why.c_str());
+    rs_log("ProsperoSkate: plugins: %.200s, plugins stopped", why.c_str());
     g_stopped = true;
     if (g_host) on_host_stack([] { g_host->shutdown(); });
 }
@@ -281,9 +281,39 @@ struct Target {
 std::vector<Target> g_targets;
 } // namespace
 
+// There from the moment the plugins load until the world was up for 20 s: found at a start, the run before ended in between.
+constexpr const char *kTrying = "/data/ProsperoSkate/plugins.trying";
+bool g_trying, g_gave_up;
+void trying_done() {
+    if (g_trying) std::remove(kTrying);
+    g_trying = false;
+}
+
+extern "C" volatile int g_world_ready; // runtime/client_tick.h
+extern "C" int plugins_state(void) { return g_gave_up ? 3 : g_stopped ? 2 : g_host != nullptr; }
+
 extern "C" void plugins_tick(void) {
-    if (g_stopped || !cfg_enabled("plugins")) return;
+    if (!cfg_enabled("plugins")) {
+        trying_done();
+        if (g_host && !g_stopped) stop("turned off in the menu");
+        return;
+    }
+    if (g_stopped) return trying_done();
     if (!g_host) {
+        static bool checked;
+        if (!checked) {
+            checked = true;
+            if (FILE *f = std::fopen(kTrying, "r")) {
+                std::fclose(f);
+                std::remove(kTrying);
+                rs_log("ProsperoSkate: plugins: the last start did not finish with them on, turned off");
+                g_gave_up = true;
+                cfg_set("plugins", 0);
+                return;
+            }
+        }
+        g_gave_up = false;
+        if (FILE *f = std::fopen(kTrying, "w")) std::fclose(f), g_trying = true;
         if (!mm_heap_init()) return stop("the mods' heap is not there");
         g_env = new Ps4Environment;
         std::vector<dp::Candidate> found;
@@ -297,13 +327,19 @@ extern "C" void plugins_tick(void) {
             g_host = new dp::Host(*g_env, dp::Side::client, limits);
             g_host->apply(found);
         });
-        rs_log("OrbiSkate: plugins: %zu found in the enabled mods", found.size());
+        rs_log("ProsperoSkate: plugins: %zu found in the enabled mods", found.size());
         if (!error.empty()) return stop(error);
         g_last_tick = now_ms();
     }
     sample_skater();
     ps4_game_tick();
     const double now = now_ms(), dt = now - g_last_tick;
+    if (g_trying) {
+        static double up;
+        if (!g_world_ready) up = 0;
+        else if (up == 0) up = now;
+        else if (now - up > 20000) trying_done();
+    }
     g_last_tick = now;
     const auto error = on_host_stack([&] {
         g_host->set_level(rs_skater_map());
@@ -324,6 +360,13 @@ extern "C" int plugins_console(int argc, char **argv) {
     const auto error = on_host_stack([&] { ran = g_host->run_console(line); });
     if (!error.empty()) stop(error);
     return ran;
+}
+
+extern "C" int plugins_page_mod(int plugin, char *mod, int size) {
+    const auto pages = ui::latest_pages();
+    if (plugin < 0 || plugin >= static_cast<int>(pages->size())) return 0;
+    std::snprintf(mod, static_cast<std::size_t>(size), "%s", (*pages)[plugin].plugin.c_str());
+    return 1;
 }
 
 extern "C" int plugins_pages(int *plugin, char (*titles)[32], int most) {

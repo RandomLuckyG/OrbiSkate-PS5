@@ -203,7 +203,7 @@ BinaryBundle read_binary_bundle(const std::span<const std::byte> data) {
         asset.kind = AssetKind::chunk;
         asset.sha1 = hashes[ebxCount + resourceCount + index];
         asset.guid = reader.guid(endian);
-        asset.name = asset.guid.string();
+        // no name: 40,000 strings in a level's main bundle, and the guid says the same
         asset.logicalOffset = reader.u32(endian);
         asset.logicalSize = reader.u32(endian);
         asset.originalSize = (asset.logicalOffset & 0xFFFFU) | asset.logicalSize;

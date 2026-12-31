@@ -116,7 +116,7 @@ static void narration_off(uint64_t group, const char *key, int location, const N
     if (current != 0 && !restore(group, key, result->type, 1, &o))
         return;
     if (save_db_record_native_option(&o))
-        rs_log("OrbiSkate: [+%lu ms] native settings: menu narration off by default", elapsed_ms());
+        rs_log("ProsperoSkate: [+%lu ms] native settings: menu narration off by default", elapsed_ms());
 }
 
 static const NativeValue *native_get_hook(uint64_t group, const char *key) {
@@ -133,7 +133,7 @@ static const NativeValue *native_get_hook(uint64_t group, const char *key) {
         return result;
     static volatile uint32_t logged;
     if (__sync_fetch_and_add(&logged, 1) < 40)
-        rs_log("OrbiSkate: [+%lu ms] native settings: '%s' (location %d) restored", elapsed_ms(), saved.key, location);
+        rs_log("ProsperoSkate: [+%lu ms] native settings: '%s' (location %d) restored", elapsed_ms(), saved.key, location);
     return native_get(group, key); // the box may have been replaced
 }
 
@@ -167,7 +167,7 @@ static int first_person_cycle(int game_high, uint8_t *out_high) {
         rs_first_person_set(first_person > 0);
     if (plugin_step)
         rs_plugin_camera_cycle_step(plugin_step > 0);
-    rs_log("OrbiSkate: [+%lu ms] camera cycle: game wrote %s, first person %s, plugin camera %s, %s camera", elapsed_ms(),
+    rs_log("ProsperoSkate: [+%lu ms] camera cycle: game wrote %s, first person %s, plugin camera %s, %s camera", elapsed_ms(),
            game_high ? "high" : "low", first_person > 0 ? "on" : first_person < 0 ? "off" : "kept",
            plugin_step > 0 ? "enter" : plugin_step < 0 ? "leave" : "kept", *out_high ? "high" : "low");
     return 1;
@@ -184,7 +184,7 @@ static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, c
         value = &low_box;
         static volatile uint32_t low_logged;
         if (__sync_fetch_and_add(&low_logged, 1) < 5)
-            rs_log("OrbiSkate: [+%lu ms] native settings: UseHighCam write kept low", elapsed_ms());
+            rs_log("ProsperoSkate: [+%lu ms] native settings: UseHighCam write kept low", elapsed_ms());
     }
     uint8_t changed = native_set(group, key, type, value);
     int location = cfg_enabled("save_db") ? group_location(group) : -1;
@@ -199,7 +199,7 @@ static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, c
         if (key)
             read_cstr((uint64_t)key, name, sizeof(name));
         if (__sync_fetch_and_add(&other_logged, 1) < 120)
-            rs_log("OrbiSkate: [+%lu ms] native settings: write '%s' group 0x%lx location %d changed %d not saved", elapsed_ms(),
+            rs_log("ProsperoSkate: [+%lu ms] native settings: write '%s' group 0x%lx location %d changed %d not saved", elapsed_ms(),
                    name, (unsigned long)group, location, (int)changed);
         return changed;
     }
@@ -208,7 +208,7 @@ static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, c
     int kept = save_db_record_native_option(&o);
     static volatile uint32_t logged;
     if (__sync_fetch_and_add(&logged, 1) < 40)
-        rs_log("OrbiSkate: [+%lu ms] native settings: '%s' (location %d) %s", elapsed_ms(), o.key, location,
+        rs_log("ProsperoSkate: [+%lu ms] native settings: '%s' (location %d) %s", elapsed_ms(), o.key, location,
                kept ? "saved" : "not saved");
     return changed;
 }
@@ -227,5 +227,5 @@ void hook_native_settings(void) {
                          set_displaced, sizeof(set_displaced), &g_set_installed);
 }
 #else
-void hook_native_settings(void) { rs_log("OrbiSkate: local_native_settings: no address for this game version"); }
+void hook_native_settings(void) { rs_log("ProsperoSkate: local_native_settings: no address for this game version"); }
 #endif

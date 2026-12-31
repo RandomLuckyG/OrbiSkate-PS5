@@ -1,5 +1,7 @@
 # PS5: limits of the console that mods hit (1.29, fw 13.60, 2026-12-30)
 
+The folders have new names since 1.3.0: `/data/ProsperoSkateMods` and `/data/ProsperoSkate`.
+
 ## Path depth under /data
 Creating or renaming a file 9 folders under `/data` fails with EINVAL (0x80020016), for example
 `/data/OrbiSkate/mods/<mod>/Win32/levels/game/x/y/file`. A `.w` temp file and a rename do not help.

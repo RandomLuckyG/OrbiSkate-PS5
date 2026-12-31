@@ -16,6 +16,7 @@ uint32_t rs_dark_pop_after(uint64_t selector, uint32_t current, uint32_t chosen)
 void rs_no_bail_clear_requests(uint64_t selector, uint32_t current);
 void rs_no_bail_clear_context(uint64_t ctx);
 int rs_no_bail_dismounting(uint64_t selector);
+void rs_no_bail_words(uint64_t selector, uint64_t out[3]); /* the request words, for the log */
 
 /* For the menu. */
 typedef struct {

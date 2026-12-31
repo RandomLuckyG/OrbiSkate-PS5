@@ -25,7 +25,7 @@ void abort(void);
 int *__errno_location(void) { return __error(); }
 
 void __assert_fail(const char *expr, const char *file, int line, const char *func) {
-    rs_log("OrbiSkate: modmerge: assertion '%s' failed at %s:%d (%s)", expr, file, line, func);
+    rs_log("ProsperoSkate: modmerge: assertion '%s' failed at %s:%d (%s)", expr, file, line, func);
     abort();
 }
 
@@ -85,7 +85,7 @@ size_t wcsnrtombs(char *, const wchar_t **, size_t, size_t, mbstate_t *) {
 }
 
 // Directories: Sony's opendir fails with EPERM in the game process (lu dans le log: "filesystem Operation not
-// permitted" on /data/OrbiSkateMods), while sceKernelOpen(O_DIRECTORY) + sceKernelGetdents work (music.c,
+// permitted" on /data/ProsperoSkateMods), while sceKernelOpen(O_DIRECTORY) + sceKernelGetdents work (music.c,
 // park_editor.c). The records are FreeBSD dirents, the layout of the toolchain's struct dirent.
 int sceKernelOpen(const char *path, int flags, int mode);
 int sceKernelGetdents(int fd, char *buf, int size);
@@ -110,17 +110,39 @@ DIR *opendir(const char *path) {
     d->fd = fd;
     return d;
 }
+// A record is used only when it holds together: 2026-12-31 a folder of one file gave a second name of junk bytes once
+// (the plugin in it was refused). The log then showed blocks of 4096 bytes past the folder's last record: what the disk held there
+// (0xff, or other data). What follows a bad record in the block is dropped and the next block read. errno stays as it was: libc++
+// takes a set errno at the end of a folder for an error (the merge failed on the log line's own, 2026-12-31).
+static bool good_record(const DIR *d, const struct dirent *e) {
+    const unsigned size = e->d_reclen, name = e->d_namlen;
+    return size >= 8 + name + 1 && size % 4 == 0 && (unsigned)d->off + size <= (unsigned)d->len && name && !e->d_name[name] &&
+           strlen(e->d_name) == name;
+}
 struct dirent *readdir(DIR *d) {
     for (;;) {
         if (d->off + 8 <= d->len) {
             struct dirent *e = (struct dirent *)(void *)(d->buf + d->off);
-            if (e->d_reclen) {
+            if (e->d_reclen && !*(const unsigned *)(const void *)e) { // d_fileno (dirent.h maps the name to d_ino); 0: deleted
                 d->off += e->d_reclen;
-                if (*(const unsigned *)(const void *)e) // d_fileno (dirent.h maps the name to d_ino); 0: deleted
-                    return e;
                 continue;
             }
+            if (e->d_reclen && good_record(d, e)) {
+                d->off += e->d_reclen;
+                return e;
+            }
+            static int logged;
+            if (e->d_reclen && logged < 6) {
+                logged++;
+                const int before = errno;
+                const unsigned char *b = (const unsigned char *)e;
+                rs_log("ProsperoSkate: folder listing: bad record at %d of %d dropped: %02x%02x%02x%02x size %u type %u name %u: "
+                       "%02x%02x%02x%02x", d->off, d->len, b[0], b[1], b[2], b[3], e->d_reclen, e->d_type, e->d_namlen,
+                       b[8], b[9], b[10], b[11]);
+                errno = before;
+            }
         }
+        memset(d->buf, 0, sizeof d->buf);
         int got = sceKernelGetdents(d->fd, d->buf, sizeof d->buf);
         if (got <= 0) {
             if (got < 0)

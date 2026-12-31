@@ -40,3 +40,4 @@ __pycache__/
 *.pyc
 ps5/ps5_mod_env.elf
 CLAUDE.local.md
+!assets/mods/*.zip

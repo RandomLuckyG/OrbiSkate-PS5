@@ -217,3 +217,6 @@ about 15 s, Slop Rider about 62 s with it off (`fast_map_fade=0`; it reaches the
 transition starts) -> about 18 s with it on. Slop Rider had one `GPU_FAULT_PAGE_FAULT_ASYNC` in two runs with it on;
 bedroom had the same fault once before the hook existed, so the hook is not shown to be the cause. `fast_map_fade`
 (default 1) switches it off.
+2026-12-31: two more GPU faults, both about 3 s after client state 13: Community Center (+48.3 s, last line +51.2 s) **before**
+"transition in", so without the short wait; Mirage (+51.9 s, last line +55.3 s) at the moment of it. So the short wait is not
+the cause of all of them. 2 in about 20 custom map loads that day; the same maps loaded well in the other runs.

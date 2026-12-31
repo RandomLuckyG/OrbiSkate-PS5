@@ -14,12 +14,16 @@
 #include "Extension/Plugins/plugin_wave.h"
 #include "Extension/Skater/motor_synth.h"
 #include "Engine/Game/Skater/skater_body.h"
+#include "Extension/Skater/skater_skeleton.h"
 extern "C" {
 #include "core/config.h"
+#include "features/multiplayer/pose_sync.h"
+#include "features/multiplayer/remote_board.h"
 #include "features/multiplayer/spectate.h"
 #include "features/multiplayer/voice.h"
 #include "features/online/chat.h"
 #include "features/online/online.h"
+#include "features/overlay/overlay.h"
 #include "features/plugins/plugins.h"
 #include "features/profile/hub.h"
 #include "features/skater/freecam.h"
@@ -140,7 +144,7 @@ void *mixer(void *) {
             port = sceAudioOutOpen(255 /* system user */, ORBIS_AUDIO_OUT_PORT_TYPE_MAIN, 0, kGrain, kOutRate,
                                    ORBIS_AUDIO_OUT_PARAM_FORMAT_S16_MONO);
             if (port < 0) {
-                if (failed != port) rs_log("OrbiSkate: plugins: no audio port for the plugins' sounds (sceAudioOutOpen 0x%08x)", (unsigned)port);
+                if (failed != port) rs_log("ProsperoSkate: plugins: no audio port for the plugins' sounds (sceAudioOutOpen 0x%08x)", (unsigned)port);
                 failed = port;
                 sceKernelUsleep(1000000);
                 continue;
@@ -276,7 +280,7 @@ public:
     }
     std::string game_speed(std::string_view plugin, float speed) override {
         if (online_slot() >= 0) return "single player only";
-        if (speed < 0.1f) return "OrbiSkate's slowest game speed is 0.1";
+        if (speed < 0.1f) return "ProsperoSkate's slowest game speed is 0.1";
         rs_skater_set_game_speed(speed);
         if (speed >= 1) speed_owner_.clear();
         else speed_owner_ = plugin;
@@ -296,13 +300,67 @@ public:
         return {};
     }
     std::string send_chat(std::string_view text) override {
-        if (text.size() > RS_CHAT_TEXT) return "a chat line is at most 64 characters on OrbiSkate (the system keyboard's)";
+        if (text.size() > RS_CHAT_TEXT) return "a chat line is at most 64 characters on ProsperoSkate (the system keyboard's)";
         return chat_say(std::string(text).c_str()) ? "" : "not in a session, or chat is off";
     }
     // ponytail: the colour is not drawn (chat_console_line has the console's).
     std::string local_chat(std::string_view plugin, std::string_view text, std::uint32_t) override {
         chat_console_line((std::string(plugin) + ": " + std::string(text)).c_str(), 0);
         return {};
+    }
+
+    // ---- the skater's joints, the board, the pad ---------------------------------------------------------------------
+    // Both skeletons are parent-local with the world placement in their first bones (first_person.c composes the head the same way).
+    std::optional<JointPlace> skater_joint(std::uint64_t player, std::uint16_t joint) override {
+        namespace bc = dingosdk::bonecam;
+        const float *bones = !player && joint < bc::skater_joint_count ? pose_sync_local_bones() : nullptr;
+        if (!bones) return std::nullopt;
+        std::uint16_t chain[64];
+        int n = 0;
+        for (int j = joint; j >= 0 && n < 64; j = bc::skater_joint_parent[static_cast<std::size_t>(j)]) chain[n++] = static_cast<std::uint16_t>(j);
+        JointPlace at;
+        while (n--)
+            if (!place_child(at, bones + 12 * chain[n])) return std::nullopt;
+        return at;
+    }
+    std::optional<std::array<BoardBone, 16>> board_bones() override {
+        if (!sample_board()) return std::nullopt;
+        return board_;
+    }
+    // ponytail: the deck's move over the tick's time, not the body's own velocity; no spin yet.
+    std::optional<dp::Vec3> board_velocity() override {
+        if (!sample_board() || !board_moves_) return std::nullopt;
+        return board_velocity_;
+    }
+    // What is up over the game. `known` false reads as a menu that never closes: a camera plugin then never takes the camera
+    // (Filmer, 2026-12-31).
+    GameMenu game_menu() override {
+        GameMenu menu;
+        menu.known = in_level();
+        menu.open = rs_hub_pause_menu_open() != 0;
+        return menu;
+    }
+    MenuState menu_state() override {
+        MenuState now;
+        now.known = in_level();
+        now.pause = rs_hub_pause_menu_open() != 0;
+        now.reskate = overlay_menu_open() != 0;
+        return now;
+    }
+    bool input_allowed() override { return in_level() && !rs_hub_pause_menu_open() && !overlay_menu_open(); }
+    std::optional<dp::PadInput> gamepad(int) override {
+        OverlayPadFlight p{};
+        overlay_pad_flight(&p);
+        static constexpr std::uint32_t map[][2] = {{0x10, 0x1}, {0x40, 0x2}, {0x80, 0x4}, {0x20, 0x8}, {0x8, 0x10}, {0x100000, 0x20},
+            {0x2, 0x40}, {0x4, 0x80}, {0x400, 0x100}, {0x800, 0x200}, {0x4000, 0x1000}, {0x2000, 0x2000}, {0x8000, 0x4000}, {0x1000, 0x8000}};
+        dp::PadInput out;
+        const auto axis = [](int v) { return std::clamp(static_cast<float>(v) / 1000.0f, -1.0f, 1.0f); };
+        out.left_x = axis(p.lx), out.left_y = -axis(p.ly), out.right_x = axis(p.rx), out.right_y = -axis(p.ry); // up is positive
+        out.left_trigger = static_cast<float>(p.l2) / 255.0f, out.right_trigger = static_cast<float>(p.r2) / 255.0f;
+        for (const auto &m : map)
+            if (p.buttons & m[0]) out.buttons |= m[1];
+        out.playstation = true;
+        return out;
     }
 
     // ---- camera -----------------------------------------------------------------------------------------------------
@@ -326,6 +384,8 @@ public:
         if (!follower_.empty() && follower_ != plugin) return follower_ + " is following a player with it";
         if (!cfg_enabled("freecam")) return "the free camera is off (freecam=0)";
         if (!rs_freecam_pose(pose.data(), fov)) return "the camera's pose is not a rotation";
+        if (holder_ != plugin && holds_logged_++ < 20)
+            rs_log("ProsperoSkate: [+%lu ms] plugins: %.*s takes the camera", elapsed_ms(), static_cast<int>(plugin.size()), plugin.data());
         holder_ = plugin;
         rs_freecam_request(1);
         return {};
@@ -349,6 +409,7 @@ public:
     void release_camera(std::string_view plugin) override {
         stop_following(plugin);
         if (holder_ != plugin) return;
+        if (holds_logged_ < 20) rs_log("ProsperoSkate: [+%lu ms] plugins: the camera is given back", elapsed_ms());
         holder_.clear();
         rs_freecam_pose(nullptr, 0);
         if (free_owner_.empty() && spectate_slot() < 0) rs_freecam_request(0);
@@ -419,7 +480,7 @@ public:
         }
         if (id && !g_mixer_started) {
             g_mixer_started = true;
-            if (!rs_thread_start(mixer, nullptr, 64 * 1024, "OrbiSkateSounds")) rs_log("OrbiSkate: plugins: the sound thread did not start");
+            if (!rs_thread_start(mixer, nullptr, 64 * 1024, "ProsperoSkateSounds")) rs_log("ProsperoSkate: plugins: the sound thread did not start");
         }
         return id;
     }
@@ -495,6 +556,62 @@ public:
     }
 
 private:
+    // `bone` {scale, rotation xyzw, position} put on its parent's place.
+    template <class Place> static bool place_child(Place &at, const float *b) {
+        for (int i = 0; i < 12; ++i)
+            if (i != 3 && i != 11 && !std::isfinite(b[i])) return false;
+        const auto q = at.rotation;
+        const float v[3] = {b[8] * at.scale, b[9] * at.scale, b[10] * at.scale};
+        const float t[3] = {2 * (q[1] * v[2] - q[2] * v[1]), 2 * (q[2] * v[0] - q[0] * v[2]), 2 * (q[0] * v[1] - q[1] * v[0])};
+        at.position[0] += v[0] + q[3] * t[0] + q[1] * t[2] - q[2] * t[1];
+        at.position[1] += v[1] + q[3] * t[1] + q[2] * t[0] - q[0] * t[2];
+        at.position[2] += v[2] + q[3] * t[2] + q[0] * t[1] - q[1] * t[0];
+        const float *r = b + 4;
+        std::array<float, 4> out = {q[3] * r[0] + q[0] * r[3] + q[1] * r[2] - q[2] * r[1], q[3] * r[1] - q[0] * r[2] + q[1] * r[3] + q[2] * r[0],
+                                    q[3] * r[2] + q[0] * r[1] - q[1] * r[0] + q[2] * r[3], q[3] * r[3] - q[0] * r[0] - q[1] * r[1] - q[2] * r[2]};
+        const float n = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+        if (!(n > 0.5f && n < 2.0f)) return false;
+        for (auto &x : out) x /= n;
+        at.rotation = out;
+        at.scale *= b[0];
+        return true;
+    }
+    // Once a client tick at most: the board's bones as the host wants them (bone 1 the board's place in the world).
+    bool sample_board() {
+        const double now = elapsed_ms();
+        if (now == board_at_) return board_ok_;
+        float world[16], b[16 * 12];
+        const bool had = board_ok_ && now - board_at_ < 200;
+        const double dt = (now - board_at_) / 1000;
+        const dp::Vec3 before = board_[1].position;
+        board_at_ = now;
+        board_ok_ = remote_board_local_bones(pose_sync_local_component(), world, b) != 0;
+        if (!board_ok_) return false;
+        for (std::size_t i = 0; i < 16; ++i)
+            board_[i] = {{b[12 * i + 8], b[12 * i + 9], b[12 * i + 10]}, {b[12 * i + 4], b[12 * i + 5], b[12 * i + 6], b[12 * i + 7]}, {b[12 * i], b[12 * i + 1], b[12 * i + 2]}};
+        const auto far = [&](const dp::Vec3 &p) { return std::fabs(p[0] - world[12]) + std::fabs(p[1] - world[13]) + std::fabs(p[2] - world[14]); };
+        if (!board_logged_) {
+            board_logged_ = true;
+            for (std::size_t i = 0; i < 4; ++i)
+                rs_log("ProsperoSkate: plugins: board bone %zu at %.2f %.2f %.2f turn %.2f %.2f %.2f %.2f (board at %.2f %.2f %.2f)", i, board_[i].position[0],
+                       board_[i].position[1], board_[i].position[2], board_[i].rotation[0], board_[i].rotation[1], board_[i].rotation[2],
+                       board_[i].rotation[3], world[12], world[13], world[14]);
+        }
+        if (far(board_[1].position) > 5) return board_ok_ = false; // not the world placement this expects
+        board_moves_ = had && dt > 0.001;
+        if (board_moves_)
+            for (std::size_t i = 0; i < 3; ++i) {
+                board_velocity_[i] = (board_[1].position[i] - before[i]) / static_cast<float>(dt);
+                if (std::fabs(board_velocity_[i]) > 150) board_moves_ = false; // a teleport
+            }
+        return true;
+    }
+    std::array<BoardBone, 16> board_{};
+    dp::Vec3 board_velocity_{};
+    double board_at_ = -1;
+    bool board_ok_ = false, board_moves_ = false, board_logged_ = false;
+    int holds_logged_ = 0;
+
     void apply_hud() {
         if (rs_skater_hud_ready()) rs_skater_set_hud_hidden(!hud_hiders_.empty());
     }

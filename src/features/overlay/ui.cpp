@@ -567,7 +567,7 @@ extern "C" void rs_ui_travel_tick(void) {
 // A map picture scaled to cover w x h (centre crop, bilinear), decoded once. R in the lowest byte, like g_page.
 #define RS_MAP_W 320
 #define RS_MAP_H 190
-// The pictures come from the game's own files (game_map_picture); else a PNG file /data/OrbiSkate/maps/<slug>.png. A custom map's
+// The pictures come from the game's own files (game_map_picture); else a PNG file /data/ProsperoSkate/maps/<slug>.png. A custom map's
 // picture is its own loading screen, else its mod's icon.png (ReSkate Extension/Assets/map_icons.cpp), in one of 5 more slots: the custom row shows 5 at a time,
 // and slot 5 + index % 5 tells them apart.
 static const char *const k_map_slug[5] = {"isle_of_grom", "san_vansterdam", "stadium_1", "stadium_2", "super_ultra_mega_resort"};
@@ -671,7 +671,7 @@ static void blit_map(int i, int x0, int y0) {
     if (g_map_state[i] == 0 && now - g_map_tried[i] > 2000000u) { // no picture from the game yet: a PNG file
         g_map_tried[i] = now;
         char path[96];
-        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", k_map_slug[i]);
+        snprintf(path, sizeof(path), "/data/ProsperoSkate/maps/%s.png", k_map_slug[i]);
         if (load_map_png(i, path))
             g_map_state[i] = 1;
     }
@@ -689,10 +689,10 @@ static void blit_custom_map(int dest, int x0, int y0, int rows) {
         key[slot - 5] = dest, g_map_state[slot] = 0;
         const char *mod = travel_destination_mod(dest);
         char path[192];
-        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", travel_destination_id(dest));
+        snprintf(path, sizeof(path), "/data/ProsperoSkate/maps/%s.png", travel_destination_id(dest));
         if (load_map_png(slot, path))
             g_map_state[slot] = 1;
-        snprintf(path, sizeof(path), "/data/OrbiSkateMods/%s/icon.png", mod);
+        snprintf(path, sizeof(path), "/data/ProsperoSkateMods/%s/icon.png", mod);
         if (!g_map_state[slot] && *mod && load_map_png(slot, path))
             g_map_state[slot] = 1;
     }
@@ -841,14 +841,13 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
             g_custom_shown[g_custom_shown_count++] = custom_first + first + i;
         }
     } else if (slot == 2) { // mod manager
-        rect(40.f, 395.f, 495.f, 445.f, white);
-        text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search mods");
+        // Mods are managed in our own menu only (features/debug_ui/menu.cpp, MODS).
         rect(40.f, 490.f, 1880.f, 950.f, panel);
-        const char *msg = "No mods found.";
+        const char *msg = "Your mods are in the ProsperoSkate menu (L3 + R3), on the MODS page.";
         text(body, 24.f, 40.f + (1840.f - width(body, 24.f, msg)) * 0.5f, 700.f, grey, msg);
     } else {
         text(bold, 26.f, 40.f, 400.f, white, tabs[slot][tab]);
-        text(body, 22.f, 40.f, 450.f, grey, "Not ported yet.");
+        text(body, 22.f, 40.f, 450.f, grey, "This is in the ProsperoSkate menu (L3 + R3).");
     }
     ImGui::Render();
     // ReSkate's page sits on a black backdrop (hub_page.cpp, 0.75 opacity). The overlay cannot blend with the live screen, so the

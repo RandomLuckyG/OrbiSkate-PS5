@@ -8,7 +8,7 @@ extern "C" {
 void modmerge_init(void);     // plugin_load, first: runs the C++ global constructors if the loader did not
 void modmerge_selftest(void); // logs whether exceptions and std::filesystem work in the plugin
 // Layout bootstrap, on the game's thread before the Patch layer is looked for: merges the mods of
-// /data/OrbiSkateMods/mods.json into mods/patch/ when they changed since the last merge, on a thread of its own the
+// /data/ProsperoSkateMods/mods.json into mods/patch/ when they changed since the last merge, on a thread of its own the
 // caller waits for. `oodle` is the eboot's decoder, already byte-checked.
 void modmerge_run(void *oodle);
 // Merges again on a thread of its own the caller waits for (off the game thread), after modmerge_run. `mounted`: the

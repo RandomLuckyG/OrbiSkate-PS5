@@ -65,3 +65,25 @@ Neither `trainer_skate3.inc` nor `trainer_presets.cpp` has an offset: they are k
 3. *Match runtime TypeInfo field hashes* (the asset's `+8` type info): needs IDA to read the console's FieldInfo layout and to prove the
    hash function against one known field. Not done (earlier hash searches only tried 5381 xor/add and FNV on whole names).
 Until route 1 is chosen, SANDBOX > TUNE > "Presets and dials" stays NOT YET.
+
+## 2026-12-31: ported (`src/features/skater/tuning.cpp`)
+**Names and offsets from the PS4 game's own data.** `src/modmerge/test/tuning_dump.cpp` reads `gen4b/levels/game/bam_levelroot/bam_levelroot`
+(TOC, the manifest in install chunk 2016875820 = `defaultinstallpackage/cas_25`, the asset in 3162564249 = `initialinstallpackage/cas_45`),
+EBX `Gameplay/SkatePhysicsTuning`: `SkatePhysicsTuningAsset`, image `0x4580` bytes as on PC, 3801 numbers and 89 FloatCurves with their
+names. `ps5/tuning_table.py` turns it into `src/build/ps4-1.29/tuning_table.inc`. No PC file was read.
+
+**The live side, checked in the eboot (1.29).**
+- `0xc9f3198` has 337 readers and one writer, `mov [rip+..], rax; ret` at `0x7a5baf`: the asset's setter, as PC `0x47619c0`.
+- `refresh_block` `0x82d3240` is called at `0x8228c68` (the core's constructor: the result is stored at `core+0x418`, so that is a
+  **pointer** to the block, not the block as the table above said) and at `0x822ce9d` (the core's update: `rdi = [core+0x418]`, when
+  bit `0x20` of `[core+0x3c0]+0x13dc` is set). The plugin calls it from the physics update's own hook, the same place.
+- Before the first write the live asset must hold 95 % of the table's defaults.
+
+Left out: the data-defined classes (`trainer_classes.inc`: on-foot jump, sprint, push speeds, flips). PC finds them by a scan of the
+game's memory for their defaults.
+
+## The jump on foot at 60 fps (2026-12-31, on the console, fixed)
+At 30 fps the off-board core enters Falling with an up speed of 3.79 m/s (jump 0.92 m high); at 60 fps it enters with 0 (0.31 m), so
+Moon Jump did nothing either. Fix: `jump_start` in `src/features/skater/noclip.c` (`jump_60=1`). When the substate becomes Falling in
+a step of 25 ms or less and the body was going up faster than 2.5 m/s, the speed is set to `sqrt(2 g (basejumpheight + 0.19))`.
+0.19 is fitted to the 30 fps jump. Measured at 60 fps: 0.87 m stock; Moon Jump starts at 6.83 m/s.

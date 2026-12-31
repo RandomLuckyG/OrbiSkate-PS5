@@ -28,7 +28,7 @@ extern "C" void modmerge_init(void) {
     if (!loader_ran && __init_array_start && __init_array_end)
         for (void (**f)(void) = __init_array_start; f < __init_array_end; f++, n++)
             (*f)();
-    rs_log("OrbiSkate: modmerge: global constructors %s (%d run here), probe '%s'",
+    rs_log("ProsperoSkate: modmerge: global constructors %s (%d run here), probe '%s'",
            loader_ran ? "run by the loader" : "not run by the loader", n, g_ctor_probe.text.c_str());
 }
 
@@ -37,20 +37,20 @@ extern "C" void modmerge_selftest(void) {
         try {
             throw std::runtime_error("thrown");
         } catch (const std::runtime_error &e) {
-            rs_log("OrbiSkate: modmerge: exception caught ('%s')", e.what());
+            rs_log("ProsperoSkate: modmerge: exception caught ('%s')", e.what());
         }
         namespace fs = std::filesystem;
         std::error_code ec;
         int n = 0;
-        for (const auto &e : fs::directory_iterator("/data/OrbiSkateMods", ec)) {
+        for (const auto &e : fs::directory_iterator("/data/ProsperoSkateMods", ec)) {
             if (n++ < 8)
-                rs_log("OrbiSkate: modmerge: mods/%s%s", e.path().filename().c_str(), e.is_directory() ? "/" : "");
+                rs_log("ProsperoSkate: modmerge: mods/%s%s", e.path().filename().c_str(), e.is_directory() ? "/" : "");
         }
-        rs_log("OrbiSkate: modmerge: filesystem %s, %d entries", ec ? ec.message().c_str() : "ok", n);
-        (void)fs::file_size("/data/OrbiSkate/no-such-file"); // throws filesystem_error
+        rs_log("ProsperoSkate: modmerge: filesystem %s, %d entries", ec ? ec.message().c_str() : "ok", n);
+        (void)fs::file_size("/data/ProsperoSkate/no-such-file"); // throws filesystem_error
     } catch (const std::exception &e) {
-        rs_log("OrbiSkate: modmerge: filesystem_error caught ('%.160s')", e.what());
+        rs_log("ProsperoSkate: modmerge: filesystem_error caught ('%.160s')", e.what());
     } catch (...) {
-        rs_log("OrbiSkate: modmerge: unknown exception caught");
+        rs_log("ProsperoSkate: modmerge: unknown exception caught");
     }
 }

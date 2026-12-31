@@ -74,6 +74,7 @@ void rs_speed_hud_tick(void) {
             j.landing_speed = sqrtf(pv[0] * pv[0] + pv[1] * pv[1] + pv[2] * pv[2]);
             j.best_distance = j.distance > g_jump.best_distance ? j.distance : g_jump.best_distance;
             *(RsJump *)&g_jump = j;
+            rs_log("ProsperoSkate: [+%lu ms] jump %u: %.2f m high, %.2f s in the air", elapsed_ms(), (unsigned)j.serial, (double)j.height, (double)j.air);
         }
     }
     if (got_m)

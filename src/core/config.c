@@ -20,22 +20,44 @@ static struct {
     {"local_user_values", 1}, {"local_loadouts", 1}, {"local_quests", 1}, {"local_triggers", 1}, {"local_news", 1},
     {"local_rip_score", 1}, {"local_player_card", 1}, {"local_hub", 1}, {"local_travel", 1}, {"local_bus_stops", 1}, {"unlock_bus_stops", 1},
     {"offline_settings", 1}, {"board_wear", 1}, {"ea_block", 1}, {"local_native_settings", 1}, {"local_gameplay_settings", 1}, {"local_cosmetics", 1}, {"local_objects", 1}, {"complete_challenges", 1},
-    {"pause_tabs_probe", 0}, {"texture_probe", 1}, {"game_texture_probe", 1}, {"load_screen_probe", 1}, {"own_pages", 1}, {"native_body", 0}, {"tab_overlay", 0}, {"hub_pages", 1}, {"page_probe", 0}, {"backdrop_probe", 0}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"mp_remote", 1}, {"mp_cosmetics", 1}, {"mp_objects", 1}, {"voice", 1}, {"mp_collision", 1}, {"online", 0}, {"online_selftest", 0}, {"online_pair_on_boot", 1}, {"gameplay_activities", 0}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"display_dump", 1}, {"coop_probe", 0}, {"gpu_overlay", 0}, {"fps60", 1}, {"fast_map_fade", 1}, {"map_restart", 1},
-    // Update of the plugin itself (features/update/): the check and the download run on their own thread. auto_update=0
-    // only announces a new build (toast + menu); a downloaded one is installed at the next start either way.
-    // Disabled by default in the PS5 fork so upstream builds never overwrite our build.
-    {"update_check", 0}, {"auto_update", 0},
+    {"pause_tabs_probe", 0}, {"texture_probe", 1}, {"game_texture_probe", 1}, {"load_screen_probe", 1}, {"own_pages", 1}, {"native_body", 0}, {"tab_overlay", 0}, {"hub_pages", 1}, {"page_probe", 0}, {"backdrop_probe", 0}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"mp_remote", 1}, {"mp_cosmetics", 1}, {"mp_objects", 1}, {"voice", 1}, {"mp_collision", 1}, {"online", 0}, {"online_selftest", 0}, {"online_pair_on_boot", 1}, {"gameplay_activities", 0}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"display_dump", 0}, {"coop_probe", 0}, {"gpu_overlay", 0}, {"fps60", 1}, {"fast_map_fade", 1},
+    // Skater, camera, replay, atmosphere and park switches. Lost by accident in 1.2.0 (all of them read as off: no freecam, so no
+    // plugin camera; no No Bail, Noclip, Dark Pop), back 2026-12-31. The probes that were with them stay off.
+    {"noclip_hooks", 1}, {"no_bail_hooks", 1}, {"physics_steps_hooks", 1}, {"no_bail", 0}, {"return_after_bail", 0}, {"low_camera", 0},
+    {"first_person_cycle", 0}, {"low_camera_board", 1}, {"dark_pop", 0}, {"tuning", 1}, {"freecam", 1}, {"replay_drafts", 1}, {"local_placements", 1},
+    {"park_editor", 0}, {"population", 0}, {"population_all_ghosts", 0}, {"fog", 0}, {"atmosphere", 1}, {"filmic", 1}, {"crash_log", 1},
+    {"gpu_submit_probe", 0}, {"trace_export", 0}, {"log_placements", 0},
+    // Asks GitHub at the start whether a newer version is out, and only tells (features/update/release_check.c).
+    // auto_update: the original's own updater, not used in this fork.
+    {"update_check", 1}, {"auto_update", 0},
     // Mods phase 0 (features/mods/probe.c): lists /app0/Data and /download0 in the log, copies the top-level TOCs to
-    // /data/OrbiSkate/probe/. File I/O only, own thread, 30 s after boot. Done once (run of 9752859): off.
+    // /data/ProsperoSkate/probe/. File I/O only, own thread, 30 s after boot. Done once (run of 9752859): off.
     {"mods_probe", 0},
-    // Mods phase 0 (features/mods/layer.c): copies /data/OrbiSkateMods/lcu/* into /download0/LCU/, the game's own top
+    // Mods phase 0 (features/mods/layer.c): copies /data/ProsperoSkateMods/lcu/* into /download0/LCU/, the game's own top
     // layout layer (read at the next boot). Nothing happens without that folder. File I/O only, own thread.
     {"mods_layer", 1},
+    // The fork's own mods (clothes, decks): put in the mods folder and worn once, at the first start.
+    {"builtin_mods", 1},
     // In-game mods (MODS page, src/modmerge/live.cpp): APPLY merges again into the mounted patch at once, as ReSkate does;
     // off, the changes wait for the next start.
     {"mods_live", 1},
     // DingoMorph render heaps raised to 64 MiB for mod morph data (features/assets/morph_pool.c), like ReSkate.
     {"morph_pool", 1},
+    // Mesh streaming pool raised for a custom map's load (features/world/mesh_pool.c), like ReSkate. Untested on console.
+    // mesh_lod: coarser levels of detail from nearer while the map's meshes do not all fit.
+    {"mesh_pool", 1}, {"mesh_lod", 1},
+    // Bounds a path loop of the game that two big custom maps never let end (features/world/path_guard.c).
+    {"path_guard", 1},
+    // Leaving a custom map: the exit waits for a deck picture that never comes (features/world/stream_watch.c).
+    {"exit_stream", 1},
+    // At 60 fps a jump on foot loses its start speed: given back (features/skater/noclip.c).
+    {"jump_60", 1},
+    // Read by the PS5 launcher, not by the plugin (ps5/launcher/memory8.c, boost.c): 8 GiB of memory from the next start of
+    // the game, and faster clocks while it runs. The GPU's clock: gpu_boost_mhz, a number. Untested on console.
+    {"memory_8gb", 1}, {"cpu_boost", 0}, {"gpu_boost", 0},
+    // Also the launcher's (home_icon.c): our picture for the game on the home screen; 0 puts the game's own back.
+    // Done once: the launcher keeps home_icon_set=1 in menu.ini and does not touch the pictures again.
+    {"home_icon", 1},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch; trick_names replaces
     // the trick names the string table lacks in the game's own ticker (at the model write).
     {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0}, {"trick_names", 1},
@@ -58,8 +80,8 @@ static struct {
     {"music_ui", 1},
     // Luau plugins (features/plugins/): the enabled mods with a reskate-plugin.json, under ReSkate's manifest rules. Every
     // ReSkate function exists; one OrbiSkate lacks returns nil and says so once. Nothing runs without such a mod.
-    // Untested on console. Off: the first boot with it on crashed in plugins_tick with no plugin installed (2026-11-22,
-    // signal 11 at the first client ticks); on again once that crash is read with the CI's ELF.
+    // The switch is in MODS > PLUGINS. A start that ends before the world was up for 20 s turns them off (host_ps4.cpp): the first boot
+    // with them on crashed once (2026-11-22, no cause found, not seen again).
     {"plugins", 0},
     // Rotating parks (features/world/park_rotation.c): a random layout in each San Vansterdam lot once per boot. Untested on console.
     {"park_randomize", 0},
@@ -108,17 +130,23 @@ static struct {
     // Skate3Improved crash). Observe-only, one snapshot read per tick.
     {"pool_usage", 1},
     // Load-time reads (features/mods/io_profile.c): MB read from the game's package and from /data while a level loads,
-    // and the most-read files. Observe-only, an fstat per read request.
-    {"io_profile", 1},
+    // and the most-read files. Observe-only, but an fstat and a lock per read request, so off unless measuring.
+    {"io_profile", 0},
+    // At 60 fps the game loop keeps the screen's time (59.94), one step a picture; at 60.000 the motion shook for half a second
+    // every 17 s (features/render/fps60.c, notes/re/game_loop_clock.md).
+    {"fps60_step", 1},
+    // Stutter finder (features/render/frame_log.c): a log line per frame over 20 ms, with the skater's position, the game's
+    // and the plugin's time and the bytes read. Observe-only.
+    {"frame_log", 0},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
     // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard
-    // (features/online/chat.c). Outside a session the touchpad opens the developer console (features/console) and its output shows here.
+    // (features/online/chat.c). Outside a session the touchpad is only the game's (its map).
     {"chat", 1},
-    // Discord status (features/discord/, link in /data/OrbiSkate/discord/): the map and the session on the player's Discord profile. Contacts discord.com
+    // Discord status (features/discord/, link in /data/ProsperoSkate/discord/): the map and the session on the player's Discord profile. Contacts discord.com
     // only once the console is linked (menu ONLINE > STATUS > DISCORD).
-    {"discord", 1},
+    {"discord", 0},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 static uint8_t g_saved[RS_CONFIG_COUNT]; // changed in the menu: kept in RS_MENU_FILE
@@ -136,6 +164,16 @@ int cfg_enabled(const char *key) {
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
         if (strcmp(RS_CONFIG[i].key, key) == 0)
             return RS_CONFIG[i].on;
+    // Not in the list: off, and said once. A switch lost from it looks like a feature that does not work.
+    static char told[24][32];
+    static int count;
+    for (int i = 0; i < count; i++)
+        if (!strncmp(told[i], key, sizeof(told[0]) - 1))
+            return 0;
+    if (count < 24) {
+        snprintf(told[count++], sizeof(told[0]), "%s", key);
+        rs_log("ProsperoSkate: config: no switch '%s' in the list, read as off", key);
+    }
     return 0;
 }
 
@@ -149,8 +187,12 @@ static void save_menu_file(void) {
     for (int i = 0; i < g_value_count && len < sizeof(buf) - 64; i++)
         len += (size_t)snprintf(buf + len, sizeof(buf) - len, "%s=%g\n", g_values[i].key, (double)g_values[i].value);
     int32_t fd = sceKernelOpen(RS_MENU_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    if (fd < 0) { // a file put there over FTP belongs to someone else: a new one takes its place
+        sceKernelUnlink(RS_MENU_FILE);
+        fd = sceKernelOpen(RS_MENU_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    }
     if (fd < 0) {
-        rs_log("OrbiSkate: config: cannot write %s (0x%x)", RS_MENU_FILE, fd);
+        rs_log("ProsperoSkate: config: cannot write %s (0x%x)", RS_MENU_FILE, fd);
         return;
     }
     sceKernelWrite(fd, buf, len);
@@ -177,18 +219,26 @@ void cfg_value_set(const char *key, float value) {
     if (i >= 0 && g_values[i].value == value)
         return;
     if (i < 0 && (i = value_index(key, 1)) < 0) {
-        rs_log("OrbiSkate: config: no room to keep '%s'", key);
+        rs_log("ProsperoSkate: config: no room to keep '%s'", key);
         return;
     }
     g_values[i].value = value;
     save_menu_file();
 }
 
+// Not available yet on PS5: only config.ini turns them on. The menu greys them (cfg_toggle); cfg_set (menu, console command) and a line
+// in RS_MENU_FILE do nothing. To bring one back, take it out of this line: nothing else holds it. The server is RS_ONLINE_RELAY_HOST.
+int cfg_locked(const char *key) { return strcmp(key, "online") == 0 || strcmp(key, "discord") == 0; }
+
 // Switches the menu sets for this boot only: never written to RS_MENU_FILE, a line there is ignored.
 static int session_only(const char *key) { return strcmp(key, "online") == 0; }
 
 // Runtime switch (the debug menu), saved to RS_MENU_FILE so it holds after a restart. Unknown key: ignored.
 void cfg_set(const char *key, int on) {
+    if (cfg_locked(key)) {
+        rs_log("ProsperoSkate: config: %s is not available yet on PS5", key);
+        return;
+    }
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
         if (strcmp(RS_CONFIG[i].key, key) == 0 && (RS_CONFIG[i].on != (on != 0) || !g_saved[i])) {
             RS_CONFIG[i].on = on != 0;
@@ -214,7 +264,7 @@ static void load_file(const char *path, int menu) {
     int64_t n = 0;
     if (fd < 0) {
         if (!menu)
-            rs_log("OrbiSkate: no %s, built-in defaults", path);
+            rs_log("ProsperoSkate: no %s, built-in defaults", path);
     } else {
         n = (int64_t)sceKernelRead(fd, buf, sizeof(buf) - 1); // the SDK declares size_t, errors are negative
         sceKernelClose(fd);
@@ -230,7 +280,7 @@ static void load_file(const char *path, int menu) {
         char *eq = strchr(line, '=');
         if (!eq) {
             if (*trim(line))
-                rs_log("OrbiSkate: config: ignored line '%s'", trim(line));
+                rs_log("ProsperoSkate: config: ignored line '%s'", trim(line));
             continue;
         }
         *eq = 0;
@@ -239,7 +289,7 @@ static void load_file(const char *path, int menu) {
             if (*value && strlen(value) < sizeof(g_lm_level))
                 strcpy(g_lm_level, value);
             else
-                rs_log("OrbiSkate: config: lm_level='%s' empty or too long, bam", value);
+                rs_log("ProsperoSkate: config: lm_level='%s' empty or too long, bam", value);
             continue;
         }
         size_t i = 0;
@@ -252,13 +302,13 @@ static void load_file(const char *path, int menu) {
             if (at >= 0)
                 g_values[at].value = v;
             else
-                rs_log("OrbiSkate: config: %s='%s' ignored", key, value);
+                rs_log("ProsperoSkate: config: %s='%s' ignored", key, value);
         } else if (i == RS_CONFIG_COUNT)
-            rs_log("OrbiSkate: config: unknown key '%s'", key);
-        else if (menu && session_only(key))
-            rs_log("OrbiSkate: config: %s in %s ignored (this boot only)", key, path);
+            rs_log("ProsperoSkate: config: unknown key '%s'", key);
+        else if (menu && (session_only(key) || cfg_locked(key)))
+            rs_log("ProsperoSkate: config: %s in %s ignored", key, path);
         else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
-            rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
+            rs_log("ProsperoSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
         else
             RS_CONFIG[i].on = value[0] == '1', g_saved[i] |= menu;
     }
@@ -273,9 +323,9 @@ void load_config(void) {
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++) {
         len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG[i].key, RS_CONFIG[i].on);
         if (len > 400 || i + 1 == RS_CONFIG_COUNT) {
-            rs_log("OrbiSkate: config:%s", line);
+            rs_log("ProsperoSkate: config:%s", line);
             len = 0;
         }
     }
-    rs_log("OrbiSkate: config: lm_level=%s", g_lm_level);
+    rs_log("ProsperoSkate: config: lm_level=%s", g_lm_level);
 }

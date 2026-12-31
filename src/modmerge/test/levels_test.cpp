@@ -36,6 +36,6 @@ int main() {
     mm::vfs::add_levels(all, {{"levels/game/a/b", "First", ""}});
     mm::vfs::add_levels(all, {{"Levels/Game/A/B", "Second", ""}, {"levels/game/c/d", "Third", "S", "m"}});
     assert(all.size() == 2 && all[0].name == "First" &&
-           mm::vfs::levels_text(all) == "levels/game/a/b\tFirst\t\t\nlevels/game/c/d\tThird\tS\tm\n");
+           mm::vfs::levels_text(all) == "levels/game/a/b\tFirst\t\t\t0\nlevels/game/c/d\tThird\tS\tm\t0\n");
     std::puts("levels_test: ok");
 }

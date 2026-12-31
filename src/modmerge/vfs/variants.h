@@ -14,7 +14,7 @@
 
 // The choices, {"<mod folder, lower case>": "<variant>"}, beside the mods folder (ReSkate: %LOCALAPPDATA%/ReSkate).
 #ifndef RS_VARIANTS_FILE // a host test points it elsewhere
-#define RS_VARIANTS_FILE "/data/OrbiSkate/variants.json"
+#define RS_VARIANTS_FILE "/data/ProsperoSkate/variants.json"
 #endif
 
 namespace mm::vfs {

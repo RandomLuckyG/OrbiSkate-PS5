@@ -8,14 +8,18 @@
 #include "features/multiplayer/spectate.h"
 #include "features/multiplayer/voice.h"
 #include "features/overlay/overlay.h"
+#include "features/skater/tuning.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/first_person.h"
 #include "features/skater/freecam.h"
 #include "features/skater/low_camera.h"
 #include "features/skater/skater_api.h"
 #include "features/world/time_of_day.h"
+#include "features/world/mesh_pool.h"
+#include "features/world/stream_watch.h"
 #include "features/world/pool_usage.h"
 #include "features/mods/io_profile.h"
+#include "features/render/frame_log.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
 volatile int g_world_ready;
@@ -36,7 +40,7 @@ static void log_tick_gap(uint64_t client) {
     last_us = now;
     if (gap >= RS_TICK_GAP_US && now - last_log_us >= 1000000u) {
         last_log_us = now;
-        rs_log("OrbiSkate: [+%lu ms] slow tick: %lu ms since the previous one (client state %u)", elapsed_ms(),
+        rs_log("ProsperoSkate: [+%lu ms] slow tick: %lu ms since the previous one (client state %u)", elapsed_ms(),
                (unsigned long)(gap / 1000), *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE));
     }
 }
@@ -61,7 +65,7 @@ static void on_client_tick(uint64_t client) {
         g_client = client;
     if (!logged_client) {
         logged_client = 1;
-        rs_log("OrbiSkate: [+%lu ms] client 0x%lx vtable 0x%lx (Ghidra 0x%lx), expected 0x%lx: %s", elapsed_ms(),
+        rs_log("ProsperoSkate: [+%lu ms] client 0x%lx vtable 0x%lx (Ghidra 0x%lx), expected 0x%lx: %s", elapsed_ms(),
                (unsigned long)client, (unsigned long)vtable, (unsigned long)(vtable - g_base + 0x1000000),
                (unsigned long)(g_base + ADDR_ENGINE_CLIENT_VTABLE), ours ? "MATCH" : "MISMATCH");
     }
@@ -116,11 +120,14 @@ static void on_client_tick(uint64_t client) {
     park_rotation_tick();
     update_hub_page();
     fog_tick(); // every tick: a fog value the game rewrites is set again at once
+    fps60_step_tick();
     post_process_tick(); // every tick, as fog: a level load rewrites the settings
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         apply_engine_settings();
+        mesh_pool_tick();
         rs_skater_tick();
+        rs_tuning_tick();
         fps60_tick();
         maintain_skater_slots();
         update_cosmetics();
@@ -145,7 +152,7 @@ static void on_client_tick(uint64_t client) {
             char lm[160], start[96];
             read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
             read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x18), start, sizeof(start));
-            rs_log("OrbiSkate: mods: reloading '%s' after the live merge", lm);
+            rs_log("ProsperoSkate: mods: reloading '%s' after the live merge", lm);
             if (lm[0])
                 request_level(client, lm, start[0] ? start : NULL);
         }
@@ -165,6 +172,7 @@ static void on_client_tick(uint64_t client) {
     render_object_watch(state);
 #endif
     uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
+    stream_watch_tick(state);
     load_screen_tick(state);
     if (state != last_state || type != last_type || asset != last_asset) {
         char level[160], lm[160];
@@ -175,9 +183,9 @@ static void on_client_tick(uint64_t client) {
         on_splash = ieq(level, RS_SPLASH_LEVEL);
         g_on_splash = on_splash && !requested;
         g_world_ready = state == 13 && !on_splash; // in a level (not the splash, not loading): the overlay menu may open
-        rs_log("OrbiSkate: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
+        rs_log("ProsperoSkate: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
         if (on_splash && state == 13 && !requested) { // the game's own splash description, to compare with our request
-            rs_log("OrbiSkate: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
+            rs_log("ProsperoSkate: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
             log_description(client + ADDR_CLIENT_DESCRIPTION);
         }
     }
@@ -189,7 +197,7 @@ static void on_client_tick(uint64_t client) {
     }
     if (state == 13 && !on_splash && !g_trace_on && cfg_enabled("expr_trace")) {
         g_trace_on = 1; // the expression hooks are installed with starter_loadout=1
-        rs_log("OrbiSkate: [+%lu ms] expr_trace: armed", elapsed_ms());
+        rs_log("ProsperoSkate: [+%lu ms] expr_trace: armed", elapsed_ms());
     }
     if (state == 9 && requested && !on_splash) // only the state 9 after our level change (run 427 fired on the splash)
         request_baseline(client);
@@ -198,7 +206,7 @@ static void on_client_tick(uint64_t client) {
     if (state == 9 && requested && !on_splash && !g_watcher_started && elapsed_ms() - last_ghost_probe >= 1000) {
         uint64_t cg = g_base + ADDR_CLIENT_GHOST_MANAGER;
         last_ghost_probe = elapsed_ms();
-        rs_log("OrbiSkate: [+%lu ms] tick state 9: client ghost +0x7c80 = 0x%lx, flags 0x0d2fc074..77 = 0x%lx", last_ghost_probe,
+        rs_log("ProsperoSkate: [+%lu ms] tick state 9: client ghost +0x7c80 = 0x%lx, flags 0x0d2fc074..77 = 0x%lx", last_ghost_probe,
                (unsigned long)stall_u32(cg + 0x7c80), (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
         probe_pending_ghosts(cg);
     }
@@ -259,8 +267,10 @@ int rs_perf(RsPerf *out) {
 }
 
 static void client_update_hook(uint64_t client, uint64_t update) {
-    if (!cfg_enabled("perf_hud")) {
+    const int hud = cfg_enabled("perf_hud"), frames = cfg_enabled("frame_log");
+    if (!hud)
         g_perf.valid = 0;
+    if (!hud && !frames) {
         ((client_update_fn)g_update_detour.StubPtr)(client, update);
         on_client_tick(client);
         return;
@@ -269,7 +279,11 @@ static void client_update_hook(uint64_t client, uint64_t update) {
     ((client_update_fn)g_update_detour.StubPtr)(client, update);
     const uint64_t t1 = sceKernelGetProcessTime();
     on_client_tick(client);
-    perf_record(t0, t1, sceKernelGetProcessTime());
+    const uint64_t t2 = sceKernelGetProcessTime();
+    if (hud)
+        perf_record(t0, t1, t2);
+    if (frames)
+        frame_log_tick(t0, t1, t2);
 }
 
 void hook_client_update(void) {
@@ -287,7 +301,7 @@ void hook_client_update(void) {
             const AddrSite *site = find_site(callees[i]);
             uintptr_t at = g_base + site->offset;
             if (!readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
-                rs_log("OrbiSkate: level_request: %s bytes MISMATCH, client_tick not hooked", callees[i]);
+                rs_log("ProsperoSkate: level_request: %s bytes MISMATCH, client_tick not hooked", callees[i]);
                 return;
             }
         }
