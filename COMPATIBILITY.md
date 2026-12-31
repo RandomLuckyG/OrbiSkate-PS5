@@ -40,5 +40,5 @@ Entries and notes from users are **reports, not proof**: we have not reproduced 
 
 ## Report a map
 
-Open an [issue](https://github.com/RandomLuckyG/OrbiSkate-PS5/issues) with the map's name as it appears in the mods
+Open an [issue](https://github.com/RandomLuckyG/ProsperoSkate/issues) with the map's name as it appears in the mods
 catalog, your firmware, the ProsperoSkate version and what happened. Do not post your console's IP address or PIN.

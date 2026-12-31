@@ -8,7 +8,7 @@ ProsperoSkate is a PS5 port of [OrbiSkate](https://git.lbxmb.fr/interverti/orbis
 **Ex** based on [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate). It runs the PS4 version of the game on a PS5 from
 one ELF file, without GoldHEN. Ported by [RandomLuckyG](https://github.com/RandomLuckyG).
 
-[**Download**](https://github.com/RandomLuckyG/OrbiSkate-PS5/releases/latest) ·
+[**Download**](https://github.com/RandomLuckyG/ProsperoSkate/releases/latest) ·
 [Install](#install) ·
 [What the port achieved](#what-the-port-achieved) ·
 [Map compatibility](COMPATIBILITY.md) ·
@@ -92,7 +92,7 @@ The research behind each fix, with addresses and evidence, is in [`notes/re/`](n
 
 ## Install
 
-1. Download `prosperoskate.elf` from the [latest release](https://github.com/RandomLuckyG/OrbiSkate-PS5/releases/latest).
+1. Download `prosperoskate.elf` from the [latest release](https://github.com/RandomLuckyG/ProsperoSkate/releases/latest).
 2. With the game closed, send the file to the ELF loader. Do this once after each console boot.
 3. Wait for the notification that says it is ready, then start the game.
 4. Press **L3 + R3** in the game to open the menu.
@@ -145,7 +145,7 @@ Version **1.3.0**, tested on one console with firmware 13.60.
 
 ### Report a problem
 
-Open an [issue](https://github.com/RandomLuckyG/OrbiSkate-PS5/issues) with your firmware, what you did and what happened, and attach these files from
+Open an [issue](https://github.com/RandomLuckyG/ProsperoSkate/issues) with your firmware, what you did and what happened, and attach these files from
 `/data/ProsperoSkate/` (over FTP):
 
 - `prosperoskate.log` and `launcher.log`: the last start of the game.

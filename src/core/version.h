@@ -9,4 +9,4 @@
 // The PS5 fork's own release, what the player reads (the start toast and HOME).
 #define RS_PS5_VERSION "1.3.0"
 // Where its releases are (features/update/release_check.c). GitHub sends an old name on to the new one.
-#define RS_PS5_REPOSITORY "RandomLuckyG/OrbiSkate-PS5"
+#define RS_PS5_REPOSITORY "RandomLuckyG/ProsperoSkate"
