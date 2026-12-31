@@ -15,9 +15,9 @@ Which custom maps work with [OrbiSkate-PS5](README.md). Last updated 2026-12-31.
 | Community Center | ✅ | RandomLuckyG | 13.60 | 1.2.0 | Stutters in places |
 | Vancouver Plaza | ✅ | users | 14.42 | 1.2.0 and earlier | About 450 MB. Slow to load on the earlier beta; load time not reported on 1.2.0 |
 | Peitruss | ✅ | users | 14.42 | 1.2.0 | |
-| DHS | ❓ | a user | 14.42 | 1.2.0 | Report: loads after a restart, but there is no skater and the camera moves freely |
-| Easy Day | ❓ | a user | 14.42 | 1.2.0 | Report: same as DHS |
-| Skate 2 map | ❓ | a user | 14.42 | 1.2.0 | Report: crashes after the restart; a very large map |
+| DHS | ❓ | users | 14.42 | 1.2.0 | Report: loads after a restart, but there is no skater and the camera moves freely |
+| Easy Day | ❓ | users | 14.42 | 1.2.0 | Report: same as DHS |
+| Skate 2 map | ❓ | users | 14.42 | 1.2.0 | Report: crashes after the restart; a very large map |
 
 Entries and notes from users are **reports, not proof**: we have not reproduced them.
 
