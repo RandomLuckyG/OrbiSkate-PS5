@@ -76,9 +76,10 @@ Mods are kept in `/data/OrbiSkateMods`. A folder from an earlier beta (`/data/Or
 
 ## Status
 
-Version 1.2.0, tested on one console, firmware 13.60 (2026-12-31).
+Version 1.2.0, tested by us on one console, firmware 13.60 (2026-12-31). Users report that it runs on 14.42.
 
-**Only maps of about 150 MB have been tried. Larger maps are untested** and may take much longer, hang or crash.
+We have tried maps of about 150 MB. Users report that a map of about 450 MB works too (firmware 14.42); very large maps
+may still crash. **Which maps work: [COMPATIBILITY.md](COMPATIBILITY.md).**
 
 | Feature | State |
 |---|---|
@@ -86,11 +87,11 @@ Version 1.2.0, tested on one console, firmware 13.60 (2026-12-31).
 | Mods catalog and in-game merge | ✅ Works |
 | Clothing mods: Nike Pack | ✅ Works |
 | Emote mods | ❌ Not working yet |
-| Custom maps: CS2 Mirage, brassy-bedroom, Slop Rider (also all three enabled together) | ⚠️ Playable; sometimes crash |
-| Other custom maps | ❔ Not tested |
+| Custom maps: CS2 Mirage, brassy-bedroom, Slop Rider, Community Center (also with all of them enabled together) | ⚠️ Playable; sometimes crash |
+| Other custom maps | See [COMPATIBILITY.md](COMPATIBILITY.md) |
 | Moving between the game's own maps | ✅ Works |
 | Leaving a custom map | 🚧 Restarts the game |
-| 60 fps, offline | ✅ Works, with occasional stutters |
+| 60 fps, offline | ⚠️ Works, but stutters in places |
 | Multiplayer | 🚧 Not tested on PS5 |
 
 ## Work in progress
@@ -104,7 +105,7 @@ Version 1.2.0, tested on one console, firmware 13.60 (2026-12-31).
 - **Large mod sets.** With several large mods enabled, a texture can be left out.
 - **Script mods.** Mods that need Luau plugins, such as Sponsorship Progression, do not run by default.
 - **Updating a mod** from the menu (**CHECK FOR UPDATES**) is written but not tested.
-- **60 fps** can stutter at times.
+- **60 fps** stutters in places, noticeably on some custom maps.
 
 ## Researched with ps5-mod-env
 
