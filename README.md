@@ -131,7 +131,7 @@ Version **1.3.0**, tested on one console with firmware 13.60.
 | CPU and GPU boost | ✅ Works; off by default |
 | No Bail | 🚧 Work in progress, off by default. You can still fall after some hits |
 | Emote mods | ⚠️ Partly: the FakeSteez emote works, others are not tested |
-| Script plugins (Luau) | ⚠️ Off by default. Not every plugin is supported, and one may work only in part |
+| Script plugins (Luau) | ⚠️ Off by default. The camera plugin [Filmer](https://thunderstore.io/c/reskate/p/neekgate/Filmer/) works, with its follow and Lock On cameras but without the fisheye look. Not every plugin is supported, and one may work only in part |
 | Multiplayer, Discord status | 🚧 Switched off, not tested on PS5 |
 
 ## Known issues
