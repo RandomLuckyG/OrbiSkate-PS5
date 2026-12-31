@@ -41,6 +41,7 @@ GoldHEN.
 **Mod catalog**
 - Thumbnails, sorting and category filters
 - Download queue with progress, cancel and delete
+- **CHECK FOR UPDATES** finds newer versions of installed mods, **UPDATE** installs them
 - Interrupted downloads resume where they stopped
 
 ## Requirements
@@ -84,7 +85,7 @@ may still crash. **Which maps work: [COMPATIBILITY.md](COMPATIBILITY.md).**
 | Feature | State |
 |---|---|
 | Offline play, local saves, in-game menu | ✅ Works |
-| Mods catalog and in-game merge | ✅ Works |
+| Mods catalog, in-game merge and mod updates | ✅ Works |
 | Clothing mods: Nike Pack | ✅ Works |
 | Emote mods | ❌ Not working yet |
 | Custom maps: CS2 Mirage, brassy-bedroom, Slop Rider, Community Center (also with all of them enabled together) | ⚠️ Playable; sometimes crash |
@@ -104,7 +105,6 @@ may still crash. **Which maps work: [COMPATIBILITY.md](COMPATIBILITY.md).**
 - **Crashes.** Custom maps sometimes crash with a GPU page fault, once right after opening the pause menu.
 - **Large mod sets.** With several large mods enabled, a texture can be left out.
 - **Script mods.** Mods that need Luau plugins, such as Sponsorship Progression, do not run by default.
-- **Updating a mod** from the menu (**CHECK FOR UPDATES**) is written but not tested.
 - **60 fps** stutters in places, noticeably on some custom maps.
 
 ## Researched with ps5-mod-env
