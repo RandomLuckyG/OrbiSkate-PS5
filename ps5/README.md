@@ -3,7 +3,7 @@
 How the port is built and how it works. To install and play, see the [main README](../README.md).
 
 The port is a fork of [OrbiSkate](https://git.lbxmb.fr/interverti/orbiskate) `v0.2.0` (`d6cc841`). It runs the plugin with the
-**PS4** game `skate.` (`CUSA37423`, update `1.29`) on a **PS5**, without GoldHEN.
+**PS4** game `skate.` (`CUSA37423`, update `1.29`) on a **PS5**, with no HEN toolbox needed.
 
 ## How it works
 

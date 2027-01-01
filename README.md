@@ -6,7 +6,7 @@
 
 ProsperoSkate is a PS5 port of [OrbiSkate](https://git.lbxmb.fr/interverti/orbiskate), the PS4 plugin by **interverti** and
 **Ex** based on [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate). It runs the PS4 version of the game on a PS5 from
-one ELF file, without GoldHEN. Ported by [RandomLuckyG](https://github.com/RandomLuckyG).
+one ELF file, and no HEN toolbox is needed. Ported by [RandomLuckyG](https://github.com/RandomLuckyG).
 
 [**Download**](https://github.com/RandomLuckyG/ProsperoSkate/releases/latest) ·
 [Install](#install) ·
@@ -67,11 +67,11 @@ Many of the in-game tools come from OrbiSkate. Tools that nobody has tried on a 
 
 ## What the port achieved
 
-OrbiSkate was made for a PS4 with GoldHEN. These are the problems that had to be solved on the PS5:
+OrbiSkate was made for the PS4. These are the problems that had to be solved on the PS5:
 
 | Problem on the PS5 | Result |
 |---|---|
-| No GoldHEN to load the plugin, and the system refuses to load it from `/data` | Our own launcher maps the plugin into the game each time it starts. You send one ELF, once per console boot |
+| Nothing loads a PS4 plugin into the game, and the system refuses to load it from `/data` | Our own launcher maps the plugin into the game each time it starts. You send one ELF, once per console boot |
 | The game is locked to 30 fps | 60 fps, in step with the screen's real 59.94 Hz, which removed a regular shake |
 | Jumping on foot lost its height at 60 fps | The jump gets its speed back |
 | Merging several mods ran out of memory | A merge that needs less memory, so larger sets of mods fit |
