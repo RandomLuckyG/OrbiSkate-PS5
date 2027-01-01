@@ -86,8 +86,9 @@ The research behind each fix, with addresses and evidence, is in [`notes/re/`](n
 ## Requirements
 
 - A PS5 on firmware **13.60, 14.23, 14.40 or 14.42**. We test on 13.60; users report that it runs on 14.42.
-- `kstuff` and an ELF loader (`elfldr`, port 9021). Use `kstuff.elf` on 13.60, and `kstuff-14xx.elf` from
-  [kstuff-ng](https://github.com/EchoStretch/kstuff-ng/releases) on 14.xx. The two files are not interchangeable.
+- `kstuff` and an ELF loader (`elfldr`, port 9021). Use `kstuff.elf` on 13.60.
+  On 14.xx the kstuff must turn ASLR off: use [kstuff-ng-p2k](https://github.com/Pharaoh2k/kstuff-ng-p2k/releases) 1.06.1 or newer.
+  `kstuff-14xx.elf` from kstuff-ng v1.06 does not work: it leaves ASLR on, and the launcher then says "unexpected game code".
 - `skate.` **CUSA37423** with update **1.29**. See [OrbiSkate](https://git.lbxmb.fr/interverti/orbiskate) for the fpkg.
 
 ## Install
